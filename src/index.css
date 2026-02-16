@@ -1,0 +1,126 @@
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 220 20% 6%;
+    --foreground: 220 20% 92%;
+
+    --card: 220 18% 10%;
+    --card-foreground: 220 20% 88%;
+
+    --popover: 252 18% 12%;
+    --popover-foreground: 220 20% 88%;
+
+    --primary: 265 85% 65%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 220 16% 14%;
+    --secondary-foreground: 220 20% 75%;
+
+    --muted: 220 14% 12%;
+    --muted-foreground: 230 15% 50%;
+
+    --accent: 265 85% 65%;
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 0 72% 55%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 220 14% 18%;
+    --input: 220 14% 18%;
+    --ring: 265 85% 65%;
+
+    --radius: 0.625rem;
+
+    --sidebar-bg: 220 20% 8%;
+    --sidebar-border: 220 14% 16%;
+    --sidebar-header: 220 18% 11%;
+
+    --editor-bg: 220 20% 6%;
+    --editor-gutter: 220 14% 10%;
+    --editor-line-highlight: 265 22% 14%;
+    --editor-selection: 265 40% 25%;
+
+    --tab-active: 250 20% 7%;
+    --tab-inactive: 252 18% 10%;
+    --tab-border: 252 14% 16%;
+
+    --file-explorer-bg: 250 18% 9%;
+
+    --success: 145 65% 45%;
+    --warning: 38 90% 55%;
+    --info: 210 80% 60%;
+
+    --sidebar-background: 250 20% 8%;
+    --sidebar-foreground: 220 20% 75%;
+    --sidebar-primary: 265 85% 65%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 252 14% 14%;
+    --sidebar-accent-foreground: 220 20% 88%;
+    --sidebar-border: 252 14% 14%;
+    --sidebar-ring: 265 85% 65%;
+
+    --gradient-primary: linear-gradient(135deg, hsl(265 85% 65%), hsl(290 80% 55%));
+    --gradient-subtle: linear-gradient(180deg, hsl(252 18% 12%), hsl(250 20% 7%));
+    --shadow-glow: 0 0 20px hsl(265 85% 65% / 0.15);
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-family: 'Inter', system-ui, sans-serif;
+  }
+
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  }
+}
+
+@layer utilities {
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--border)) transparent;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background-color: hsl(var(--border));
+    border-radius: 3px;
+  }
+
+  .gradient-primary {
+    background: linear-gradient(135deg, hsl(265 85% 65%), hsl(290 80% 55%));
+  }
+
+  .gradient-text {
+    background: linear-gradient(135deg, hsl(265 85% 65%), hsl(290 80% 55%));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  .glow-sm {
+    box-shadow: 0 0 15px hsl(265 85% 65% / 0.1);
+  }
+
+  .glow-md {
+    box-shadow: 0 0 25px hsl(265 85% 65% / 0.15);
+  }
+}
