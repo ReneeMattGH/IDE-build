@@ -1,146 +1,127 @@
 
 import { useIDEStore } from "@/store/ide-store";
 import { Terminal as TerminalComponent } from "./Terminal";
-import { NetworkMonitor } from "./NetworkMonitor";
-import { Terminal, AlertCircle, MessageSquare, Bug, History, Monitor } from "lucide-react";
-import { useState } from "react";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { Terminal, AlertCircle, MessageSquare, Bug, History, Monitor, X, Trash2 } from "lucide-react";
+import * as React from "react";
+import { useEffect, useRef, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 
 type Tab = "terminal" | "preview" | "problems" | "output" | "debug";
 
 export function BottomPanel() {
   const [activeTab, setActiveTab] = useState<Tab>("terminal");
-  const { selectedBlockchain, previewUrl, buildStatus } = useIDEStore();
+  const { previewUrl } = useIDEStore();
+  const lastPreviewUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!previewUrl) {
+      lastPreviewUrlRef.current = null;
+      return;
+    }
+    if (previewUrl === lastPreviewUrlRef.current) return;
+    lastPreviewUrlRef.current = previewUrl;
+    if (activeTab === "terminal") {
+      setActiveTab("preview");
+    }
+  }, [previewUrl, activeTab]);
+
+  const tabs = [
+    { id: "terminal", label: "Terminal", icon: Terminal },
+    { id: "preview", label: "Preview", icon: Monitor },
+    { id: "problems", label: "Problems", icon: AlertCircle, count: 0 },
+    { id: "output", label: "Output", icon: MessageSquare },
+    { id: "debug", label: "Debug Console", icon: Bug },
+  ];
 
   return (
-    <div className="flex flex-col h-full bg-[hsl(var(--sidebar-bg))] border-t border-[hsl(var(--sidebar-border))]">
+    <div style={{
+      display: 'flex',
+      flexDirection: 'column',
+      height: '260px',
+      background: 'var(--bg-base)',
+      borderTop: '1px solid var(--border-primary)',
+      overflow: 'hidden',
+      flexShrink: 0
+    }}>
       {/* Tab Header */}
-      <div className="flex items-center h-8 bg-[hsl(var(--sidebar-bg))] border-b border-[hsl(var(--sidebar-border))] px-2 select-none text-[11px]">
-        <button 
-            onClick={() => setActiveTab("terminal")}
-            className={`flex items-center gap-1.5 px-3 h-full uppercase tracking-[0.12em] border-b-2 transition-colors ${
-              activeTab === "terminal"
-                ? "border-primary text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            }`}
-        >
-            <Terminal className="h-3 w-3" />
-            Terminal
-        </button>
-        <button 
-            onClick={() => setActiveTab("preview")}
-            className={`flex items-center gap-1.5 px-3 h-full uppercase tracking-[0.12em] border-b-2 transition-colors ${
-              activeTab === "preview"
-                ? "border-primary text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            }`}
-        >
-            <Monitor className="h-3 w-3" />
-            Preview
-        </button>
-        <button 
-            onClick={() => setActiveTab("problems")}
-            className={`flex items-center gap-1.5 px-3 h-full uppercase tracking-[0.12em] border-b-2 transition-colors ${
-              activeTab === "problems"
-                ? "border-primary text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            }`}
-        >
-            <AlertCircle className="h-3 w-3" />
-            Problems <span className="bg-[hsl(var(--sidebar-border))] text-muted-foreground rounded-full px-1.5 py-0.5 text-[10px]">0</span>
-        </button>
-        <button 
-            onClick={() => setActiveTab("output")}
-            className={`flex items-center gap-1.5 px-3 h-full uppercase tracking-[0.12em] border-b-2 transition-colors ${
-              activeTab === "output"
-                ? "border-primary text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            }`}
-        >
-            <MessageSquare className="h-3 w-3" />
-            Output
-        </button>
-        <button 
-            onClick={() => setActiveTab("debug")}
-            className={`flex items-center gap-1.5 px-3 h-full uppercase tracking-[0.12em] border-b-2 transition-colors ${
-              activeTab === "debug"
-                ? "border-primary text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            }`}
-        >
-            <Bug className="h-3 w-3" />
-            Debug Console
-        </button>
+      <div style={{
+        height: '36px',
+        borderBottom: '1px solid var(--border-secondary)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        padding: '0 16px',
+        background: 'var(--bg-base)'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', height: '100%', gap: '4px' }}>
+          {tabs.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <div 
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id as Tab)}
+                style={{
+                  fontSize: 'var(--font-size-sm)',
+                  color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
+                  cursor: 'pointer',
+                  padding: '0 12px',
+                  height: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  borderBottom: isActive ? '2px solid var(--accent-purple)' : '2px solid transparent',
+                  transition: 'all 0.1s ease',
+                  fontWeight: isActive ? 500 : 400
+                }}
+                className="hover:text-[var(--text-primary)]"
+              >
+                {tab.label}
+              </div>
+            );
+          })}
+        </div>
         
-        <div className="flex-1" />
-        
-        <div className="flex items-center gap-2 pr-2">
-            <button className="text-muted-foreground hover:text-foreground" title="Clear">
-                <History className="h-3.5 w-3.5" />
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-muted)', paddingRight: '12px' }}>
+            <button title="Clear Console" className="hover:text-[var(--text-primary)] transition-colors">
+              <Trash2 className="h-4 w-4 cursor-pointer" />
+            </button>
+            <button title="Close Panel" className="hover:text-[var(--text-primary)] transition-colors">
+              <X className="h-4 w-4 cursor-pointer" />
             </button>
         </div>
       </div>
 
-      {/* Content */}
-      <div className="flex-1 min-h-0 relative">
-        {activeTab === "terminal" && (
-            <div className="absolute inset-0 flex flex-col">
-                <div className="flex-1 min-h-0">
-                    <TerminalComponent />
+      {/* Panel Content */}
+      <div style={{ flex: 1, overflow: 'hidden', background: '#000000' }}>
+        <AnimatePresence mode="wait">
+          {activeTab === "terminal" && (
+            <div key="terminal" className="h-full">
+              <TerminalComponent />
+            </div>
+          )}
+          
+          {activeTab === "preview" && (
+            <div key="preview" className="h-full flex flex-col">
+              {previewUrl ? (
+                <iframe 
+                  src={previewUrl} 
+                  style={{ width: '100%', height: '100%', border: 'none' }}
+                  title="Project Preview"
+                />
+              ) : (
+                <div className="flex flex-col items-center justify-center h-full text-[var(--text-muted)] gap-3">
+                  <Monitor className="h-8 w-8 opacity-20" />
+                  <p className="text-xs">Start a server to preview</p>
                 </div>
-                {/* Network Monitor as a status strip within terminal tab or separate? 
-                    User requested "Tabs: Terminal | Problems...", so let's keep Network Monitor subtle or separate.
-                    Actually, the original design had NetworkMonitor below terminal. 
-                    Let's keep it there for now but make it very compact.
-                */}
-                <div className="h-6 border-t border-[#30363d]">
-                    <NetworkMonitor blockchain={selectedBlockchain} />
-                </div>
+              )}
             </div>
-        )}
-        
-        {activeTab === "preview" && (
-            <div className="absolute inset-0 bg-[hsl(var(--editor-bg))]">
-                {previewUrl ? (
-                    <div className="relative w-full h-full">
-                        <iframe
-                            src={previewUrl}
-                            className="w-full h-full border-0"
-                        />
-                        {buildStatus === "error" && (
-                            <div className="absolute inset-0 bg-black/70 flex items-center justify-center text-xs text-red-400 font-mono">
-                                Dev server crashed. Check the terminal logs for details.
-                            </div>
-                        )}
-                    </div>
-                ) : (
-                    <div className="flex items-center justify-center h-full text-xs text-muted-foreground font-mono">
-                        No dev server detected. Generate a project to start the preview.
-                    </div>
-                )}
-            </div>
-        )}
-        
-        {activeTab === "problems" && (
-            <div className="p-4 text-xs text-[#8b949e] font-mono flex flex-col items-center justify-center h-full opacity-60">
-                <AlertCircle className="h-8 w-8 mb-2 opacity-50" />
-                <p>No problems detected in workspace.</p>
-            </div>
-        )}
+          )}
 
-        {activeTab === "output" && (
-            <div className="p-4 text-xs font-mono text-[#8b949e]">
-                <div className="mb-1 text-green-400">[System] Ready.</div>
-                <div className="mb-1">[Language Server] Initialized for TypeScript.</div>
+          {(activeTab === "problems" || activeTab === "output" || activeTab === "debug") && (
+            <div key="empty" className="flex items-center justify-center h-full text-[var(--text-muted)] text-[11px] font-medium opacity-50">
+              No content to display
             </div>
-        )}
-
-        {activeTab === "debug" && (
-            <div className="p-4 text-xs text-[#8b949e] font-mono flex flex-col items-center justify-center h-full opacity-60">
-                <Bug className="h-8 w-8 mb-2 opacity-50" />
-                <p>Debug session not active.</p>
-            </div>
-        )}
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

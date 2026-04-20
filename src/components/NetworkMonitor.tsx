@@ -35,10 +35,6 @@ export function NetworkMonitor({ blockchain }: NetworkMonitorProps) {
     const fetchData = async () => {
       const start = Date.now();
       try {
-        // Simple JSON-RPC call for EVM chains (most supported chains are EVM-like or have similar JSON-RPC)
-        // For non-EVM (Stellar/Solana), this simple call might fail or need adjustment, 
-        // but for now we implement a generic fetch that works for most or fails gracefully.
-        
         const isEVM = !["stellar", "solana", "aptos", "sui", "cosmos"].includes(blockchain);
         
         let blockNumber = 0;
@@ -83,9 +79,8 @@ export function NetworkMonitor({ blockchain }: NetworkMonitorProps) {
             });
             const json = await response.json();
             blockNumber = json.result;
-            gasPrice = "Wait-based"; // Solana uses priority fees
+            gasPrice = "Wait-based";
         } else {
-             // Mock data for others to avoid complex implementation for now
              blockNumber = Math.floor(Date.now() / 1000);
              gasPrice = "N/A";
         }

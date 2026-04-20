@@ -2,7 +2,7 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
-import aiRoutes from './routes/ai';
+import aiRoutes from '../backend/routes/ai';
 
 dotenv.config();
 

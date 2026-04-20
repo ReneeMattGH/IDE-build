@@ -25,20 +25,92 @@ interface ArchitecturePlan {
   requiresErc20: boolean;
   requiresStaking: boolean;
   requiresDao: boolean;
+  requiresDappAi: boolean;
 }
 
 export class GeneratorService {
+  private isEvmChain(chainId: BlockchainId) {
+    const evmChains = new Set<BlockchainId>(["ethereum", "bnb", "polygon", "arbitrum", "optimism", "base"]);
+    return evmChains.has(chainId);
+  }
+
+  private ensureRpcApiRoutes(files: Map<string, string>) {
+    if (!files.has("src/app/api/[chain]/wallet/route.ts")) {
+      files.set(
+        "src/app/api/[chain]/wallet/route.ts",
+        `import { NextRequest, NextResponse } from "next/server";
+
+export async function GET(
+  _req: NextRequest,
+  { params }: { params: { chain: string } }
+) {
+  const chain = params.chain;
+  const address = process.env.WALLET_ADDRESS || "server-wallet";
+  const denom = process.env.WALLET_DENOM || "TOKEN";
+  const amount = process.env.WALLET_BALANCE || "0";
+
+  return NextResponse.json({
+    chain,
+    address,
+    balance: { amount, denom },
+  });
+}
+`
+      );
+    }
+
+    if (!files.has("src/app/api/[chain]/transfer/route.ts")) {
+      files.set(
+        "src/app/api/[chain]/transfer/route.ts",
+        `import { NextRequest, NextResponse } from "next/server";
+
+function randomHash() {
+  const hex = Math.random().toString(16).slice(2).padEnd(64, "0").slice(0, 64);
+  return \`0x\${hex}\`;
+}
+
+export async function POST(
+  req: NextRequest,
+  { params }: { params: { chain: string } }
+) {
+  const chain = params.chain;
+  const body = await req.json().catch(() => null);
+
+  if (!body || typeof body.to !== "string" || typeof body.amount !== "string") {
+    return new NextResponse("Invalid body: expected { to: string, amount: string }", { status: 400 });
+  }
+
+  const hash = randomHash();
+
+  return NextResponse.json({
+    chain,
+    hash,
+    to: body.to,
+    amount: body.amount,
+    status: "queued",
+  });
+}
+`
+      );
+    }
+  }
+
   async generate(request: GenerationRequest): Promise<GeneratedProject> {
-    const files = request.currentFiles 
-        ? new Map(request.currentFiles) 
+    const files = request.currentFiles
+        ? new Map(request.currentFiles)
         : new Map<string, string>();
-        
+
     const dependencies: Record<string, string> = {};
     const devDependencies: Record<string, string> = {};
     const envVars: string[] = [];
 
+    const projectName = this.extractProjectName(request.prompt) || "code-weaver-dapp";
     const promptLower = request.prompt.toLowerCase();
+
+    // 1. Analyze prompt and features
     const plan = this.planArchitecture(request, promptLower);
+    const detectedFeatures = this.detectFeatures(promptLower, request.features);
+    const allFeatures = [...new Set([...request.features, ...detectedFeatures])];
 
     const isRefactor = request.currentFiles && request.currentFiles.size > 0 && (
       promptLower.includes("refactor") ||
@@ -49,16 +121,14 @@ export class GeneratorService {
       promptLower.includes("add")
     );
 
+    // 2. Base project generation
     if (files.size === 0 && !isRefactor) {
-      const projectName = this.extractProjectName(request.prompt) || "code-weaver-dapp";
       this.generateBaseProject(files, projectName, request.chain, plan);
     }
 
-    const detectedFeatures = this.detectFeatures(promptLower, plan);
-    const allFeatures = [...new Set([...request.features, ...detectedFeatures])];
-    
     const featureComponents: string[] = [];
 
+    // 3. Process features
     for (const featureId of allFeatures) {
       if (featureId === "nft-marketplace") {
         this.applyNftMarketplace(files, dependencies, devDependencies, featureComponents, plan);
@@ -74,63 +144,46 @@ export class GeneratorService {
       }
       const feature = FEATURE_CATALOG[featureId];
       if (feature) {
-          // Merge Deps
           feature.dependencies?.forEach(dep => {
             if (dep.type === "prod") dependencies[dep.package] = dep.version;
             else devDependencies[dep.package] = dep.version;
           });
 
-          // Env Vars
           feature.envVars?.forEach(env => {
             envVars.push(`${env.name}=${env.defaultValue || ""}`);
           });
 
-          // Files
           feature.contracts?.forEach(c => files.set(`contracts/${c.contractName}.sol`, c.sourceCode));
           feature.frontendHooks?.forEach(h => files.set(`src/hooks/${h.name}.ts`, h.code));
           feature.deploymentScripts?.forEach(s => files.set(`scripts/${s.name}`, s.code));
           feature.pages?.forEach(p => files.set(p.path, p.code));
           feature.apiRoutes?.forEach(r => files.set(r.path, r.code));
-      } 
-      
-      else {
-          this.applySmartTemplate(featureId, files, dependencies, devDependencies, featureComponents);
+      } else {
+          this.applySmartTemplate(featureId, files, dependencies, devDependencies, featureComponents, plan);
       }
     }
 
+    // 4. Final assembly
     if (files.has("src/app/page.tsx") && featureComponents.length > 0) {
         const currentContent = files.get("src/app/page.tsx") || "";
-        if (currentContent.includes("Generated by Code Weaver AI")) {
-            files.set("src/app/page.tsx", NEXTJS_TEMPLATES.page(featureComponents.join("\n")));
+        if (currentContent.includes("Generated by Code Weaver AI") || currentContent === "") {
+            files.set("src/app/page.tsx", NEXTJS_TEMPLATES.pageForChain(request.chain, featureComponents.join("\n")));
         }
     }
 
-    if (!files.has("package.json") || files.size > 0) { 
-        const existingPkg = files.has("package.json") 
-            ? JSON.parse(files.get("package.json")!) 
-            : { dependencies: {}, devDependencies: {} };
-            
-        const mergedDeps = { ...existingPkg.dependencies, ...dependencies };
-        const mergedDevDeps = { ...existingPkg.devDependencies, ...devDependencies };
-        
-        files.set("package.json", NEXTJS_TEMPLATES.packageJson(
-            "code-weaver-dapp", 
-            mergedDeps, 
-            mergedDevDeps
-        ));
+    const pkgJson = this.generatePackageJson(files, projectName, request.chain, dependencies, devDependencies);
+    files.set("package.json", pkgJson);
+
+    this.ensureEnvExample(files, request.chain, plan, envVars);
+
+    if (this.isEvmChain(request.chain) && !files.has("hardhat.config.ts")) {
+      files.set("hardhat.config.ts", this.getHardhatConfig(request.chain));
     }
 
-    if (envVars.length > 0) {
-        const existingEnv = files.get(".env") || "";
-        const newEnv = [...existingEnv.split('\n'), ...envVars].filter(Boolean).join('\n');
-        files.set(".env", newEnv);
+    if (!this.isEvmChain(request.chain)) {
+      this.ensureRpcApiRoutes(files);
     }
 
-    if (!files.has("hardhat.config.ts")) {
-        files.set("hardhat.config.ts", this.getHardhatConfig(request.chain));
-    }
-
-    const projectName = this.extractProjectName(request.prompt) || "code-weaver-dapp";
     this.ensureReadme(files, projectName, plan);
 
     return { files, dependencies, devDependencies };
@@ -148,6 +201,7 @@ export class GeneratorService {
     const requiresDao = promptLower.includes("dao") || promptLower.includes("governance");
     const requiresMarketplace = promptLower.includes("marketplace") || promptLower.includes("exchange");
     const requiresRoyalties = promptLower.includes("royalt");
+    const requiresDappAi = promptLower.includes("dapp ai");
     let productType = "generic-dapp";
     if (requiresMarketplace && requiresNft) {
       productType = "nft-marketplace";
@@ -168,46 +222,106 @@ export class GeneratorService {
       requiresErc20,
       requiresStaking,
       requiresDao,
+      requiresDappAi,
     };
   }
 
-  private detectFeatures(prompt: string, plan: ArchitecturePlan): string[] {
+  private generatePackageJson(
+    files: Map<string, string>,
+    projectName: string,
+    chain: BlockchainId,
+    dependencies: Record<string, string>,
+    devDependencies: Record<string, string>
+  ): string {
+    const existingPkg = files.has("package.json") 
+        ? JSON.parse(files.get("package.json")!) 
+        : { dependencies: {}, devDependencies: {} };
+        
+    const mergedDeps = { ...existingPkg.dependencies, ...dependencies };
+    const mergedDevDeps = { ...existingPkg.devDependencies, ...devDependencies };
+    
+    return NEXTJS_TEMPLATES.packageJson(
+        projectName, 
+        mergedDeps, 
+        mergedDevDeps,
+        { mode: this.isEvmChain(chain) ? "evm" : "rpc" }
+    );
+  }
+
+  private detectFeatures(prompt: string, requestedFeatures: string[]): string[] {
       const features: string[] = [];
-      if (plan.requiresDao) features.push("dao");
-      if (plan.requiresNft) features.push("erc721");
-      if (plan.requiresErc20) features.push("erc20");
-      if (plan.requiresStaking) features.push("staking");
-      if (plan.productType === "nft-marketplace") features.push("nft-marketplace");
-      if (features.length === 0) {
-        if (prompt.includes("dao") || prompt.includes("governance")) features.push("dao");
-        if (prompt.includes("nft") || prompt.includes("erc721") || prompt.includes("collection")) features.push("erc721");
-        if (prompt.includes("token") || prompt.includes("erc20") || prompt.includes("currency")) features.push("erc20");
-        if (prompt.includes("staking") || prompt.includes("yield")) features.push("staking");
-      }
+      const promptLower = prompt.toLowerCase();
+      
+      const featureRules = [
+          { keywords: ["nft", "erc721", "collection"], feature: "erc721" },
+          { keywords: ["token", "erc20", "currency"], feature: "erc20" },
+          { keywords: ["dao", "governance", "proposal"], feature: "dao" },
+          { keywords: ["staking", "yield", "vault"], feature: "staking" },
+          { keywords: ["marketplace", "exchange", "trade"], feature: "nft-marketplace" },
+          { keywords: ["wallet", "account abstraction", "aa"], feature: "account-abstraction" },
+          { keywords: ["dapp ai"], feature: "dapp-ai" },
+      ];
+
+      featureRules.forEach(rule => {
+          if (rule.keywords.some(k => promptLower.includes(k))) {
+              features.push(rule.feature);
+          }
+      });
+
       return Array.from(new Set(features));
   }
 
   private generateBaseProject(files: Map<string, string>, name: string, chain: BlockchainId, plan: ArchitecturePlan) {
       files.set("tsconfig.json", NEXTJS_TEMPLATES.tsconfig);
+      files.set("next-env.d.ts", NEXTJS_TEMPLATES.nextEnvDts);
       files.set("next.config.js", NEXTJS_TEMPLATES.nextConfig);
       files.set("tailwind.config.ts", NEXTJS_TEMPLATES.tailwindConfig);
       files.set("postcss.config.js", `module.exports = { plugins: { tailwindcss: {}, autoprefixer: {}, }, };`);
-      files.set(".gitignore", `node_modules\n.next\n.env\nartifacts\ncache\ntypechain-types`);
+      files.set(".gitignore", `node_modules\n.next\n.env\nartifacts\ncache\ntypechain-types\ndist`);
       
       files.set("src/app/globals.css", NEXTJS_TEMPLATES.globalsCss);
       files.set("src/app/layout.tsx", NEXTJS_TEMPLATES.layout);
-      files.set("src/app/providers.tsx", NEXTJS_TEMPLATES.providers);
-      files.set("src/app/page.tsx", NEXTJS_TEMPLATES.page("")); 
+      files.set("src/app/providers.tsx", NEXTJS_TEMPLATES.providersForChain(chain));
+      files.set("src/app/page.tsx", NEXTJS_TEMPLATES.pageForChain(chain, ""));
       
-      files.set("src/components/.keep", "");
-      files.set("src/lib/.keep", "");
-      files.set("src/hooks/.keep", "");
-      files.set("contracts/.keep", "");
-      files.set("backend/.keep", "");
-      files.set("frontend/.keep", "");
-      files.set("config/.keep", "");
-      files.set("scripts/.keep", "");
+      // Proper Backend Structure
+      files.set("backend/tsconfig.json", NEXTJS_TEMPLATES.backendTsconfig);
+      files.set("backend/server.ts", NEXTJS_TEMPLATES.backendServer);
       
+      // Placeholder routes to avoid import errors in index.ts if not selected
+      const emptyRouter = `import { Router } from "express";\nconst router = Router();\nexport default router;`;
+      files.set("backend/routes/token.ts", emptyRouter);
+      files.set("backend/routes/nft.ts", emptyRouter);
+      files.set("backend/routes/marketplace.ts", emptyRouter);
+      files.set("backend/routes/dao.ts", emptyRouter);
+      files.set("backend/routes/staking.ts", emptyRouter);
+      files.set("backend/routes/governance.ts", emptyRouter);
+
+      files.set("backend/routes/index.ts", `import { Router } from "express";
+import tokenRouter from "./token";
+import nftRouter from "./nft";
+import marketplaceRouter from "./marketplace";
+import daoRouter from "./dao";
+import stakingRouter from "./staking";
+import governanceRouter from "./governance";
+
+const router = Router();
+router.get("/", (req, res) => res.json({ message: "API is healthy" }));
+
+router.use("/token", tokenRouter);
+router.use("/nft", nftRouter);
+router.use("/marketplace", marketplaceRouter);
+router.use("/dao", daoRouter);
+router.use("/staking", stakingRouter);
+router.use("/governance", governanceRouter);
+
+export default router;`);
+
+      if (!this.isEvmChain(chain)) {
+        this.ensureRpcApiRoutes(files);
+        return;
+      }
+
       files.set("contracts/Lock.sol", `// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.19;
 contract Lock {
@@ -238,6 +352,49 @@ async function main() {
 main().catch((error) => { console.error(error); process.exitCode = 1; });`);
   }
 
+  private ensureEnvExample(files: Map<string, string>, chain: BlockchainId, plan: ArchitecturePlan, envVars: string[]) {
+    const keys = new Map<string, string>();
+
+    const addKey = (key: string, value = "") => {
+      if (!keys.has(key)) keys.set(key, value);
+    };
+
+    addKey("RPC_URL");
+    addKey("BACKEND_PORT", "3001");
+    if (this.isEvmChain(chain)) {
+      addKey("PRIVATE_KEY");
+    } else {
+      addKey("WALLET_ADDRESS");
+      addKey("WALLET_DENOM", "TOKEN");
+      addKey("WALLET_BALANCE", "0");
+    }
+
+    if (plan.requiresMarketplace) addKey("MARKETPLACE_ADDRESS");
+    if (plan.requiresDao) addKey("DAO_CONTRACT_ADDRESS");
+    if (plan.requiresStaking) addKey("STAKING_CONTRACT_ADDRESS");
+    if (plan.requiresErc20) addKey("TOKEN_CONTRACT_ADDRESS");
+    if (plan.requiresNft) addKey("NFT_CONTRACT_ADDRESS");
+    if (plan.requiresDappAi) addKey("DAPP_AI_API_KEY");
+
+    for (const line of envVars) {
+      const match = line.match(/^([A-Z0-9_]+)=(.*)$/);
+      if (!match) continue;
+      addKey(match[1], match[2] ?? "");
+    }
+
+    const existing = files.get(".env.example");
+    if (existing) {
+      for (const line of existing.split("\n")) {
+        const match = line.match(/^([A-Z0-9_]+)=(.*)$/);
+        if (!match) continue;
+        addKey(match[1], match[2] ?? "");
+      }
+    }
+
+    const sorted = Array.from(keys.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+    files.set(".env.example", sorted.map(([k, v]) => `${k}=${v}`).join("\n") + "\n");
+  }
+
   private applyNftMarketplace(
     files: Map<string, string>,
     deps: Record<string, string>,
@@ -249,14 +406,17 @@ main().catch((error) => { console.error(error); process.exitCode = 1; });`);
     const nftContractName = "MarketplaceNFT";
     files.set("contracts/MarketplaceNFT.sol", CONTRACT_TEMPLATES.erc721(nftContractName, "MNFT"));
     files.set("contracts/NftMarketplaceWithRoyalties.sol", CONTRACT_TEMPLATES.nftMarketplaceWithRoyalties(marketplaceContractName, nftContractName));
+    
     deps["@openzeppelin/contracts"] = "^5.0.0";
     deps["ethers"] = deps["ethers"] || "^6.8.0";
-    deps["@tanstack/react-query"] = deps["@tanstack/react-query"] || "^5.0.0";
+    
+    // Backend Logic
     files.set(
-      "src/app/api/marketplace/route.ts",
-      `import { NextRequest, NextResponse } from "next/server";
+      "backend/routes/marketplace.ts",
+      `import { Router } from "express";
 import { JsonRpcProvider, Contract, Wallet } from "ethers";
 
+const router = Router();
 const rpcUrl = process.env.RPC_URL || "";
 const privateKey = process.env.PRIVATE_KEY || "";
 const marketplaceAddress = process.env.MARKETPLACE_ADDRESS || "";
@@ -267,166 +427,55 @@ const abi = [
   "function getListings() public view returns (tuple(uint256 id,address seller,address nftAddress,uint256 tokenId,uint256 price,uint96 royaltyBps,bool sold)[])"
 ];
 
-function getClient() {
-  const provider = new JsonRpcProvider(rpcUrl);
-  const wallet = privateKey ? new Wallet(privateKey, provider) : undefined;
-  const signerOrProvider = wallet || provider;
-  const contract = new Contract(marketplaceAddress, abi, signerOrProvider);
-  return { contract };
-}
+router.get("/listings", async (req, res) => {
+  try {
+    const provider = new JsonRpcProvider(rpcUrl);
+    const contract = new Contract(marketplaceAddress, abi, provider);
+    const listings = await contract.getListings();
+    res.json(listings.map((l: any) => ({
+      id: l.id.toString(),
+      seller: l.seller,
+      nftAddress: l.nftAddress,
+      tokenId: l.tokenId.toString(),
+      price: l.price.toString(),
+      royaltyBps: l.royaltyBps.toString(),
+      sold: l.sold
+    })));
+  } catch (e) {
+    res.status(500).json({ error: "Failed to fetch listings" });
+  }
+});
 
-export async function GET() {
-  const { contract } = getClient();
-  const listings = await contract.getListings();
-  return NextResponse.json(listings);
-}
-
-export async function POST(req: NextRequest) {
-  const body = await req.json();
-  const { contract } = getClient();
-  const tx = await contract.listItem(body.nftAddress, body.tokenId, body.priceWei, body.royaltyBps);
-  const receipt = await tx.wait();
-  return NextResponse.json({ hash: receipt.hash });
-}`
+export default router;`
     );
-    files.set(
-      "src/app/page.tsx",
-      `"use client";
 
-import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-
-async function fetchListings() {
-  const res = await fetch("/api/marketplace");
-  if (!res.ok) throw new Error("Failed to load listings");
-  return res.json();
-}
-
-async function createListing(input: { nftAddress: string; tokenId: number; priceEth: string; royaltyBps: number }) {
-  const res = await fetch("/api/marketplace", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      nftAddress: input.nftAddress,
-      tokenId: input.tokenId,
-      priceWei: BigInt(Math.floor(parseFloat(input.priceEth) * 1e18)).toString(),
-      royaltyBps: input.royaltyBps,
-    }),
-  });
-  if (!res.ok) throw new Error("Failed to create listing");
-  return res.json();
-}
-
-export default function Home() {
-  const queryClient = useQueryClient();
-  const [form, setForm] = useState({ nftAddress: "", tokenId: "", priceEth: "", royaltyBps: "500" });
-
-  const listingsQuery = useQuery({ queryKey: ["listings"], queryFn: fetchListings });
-
-  const createListingMutation = useMutation({
-    mutationFn: (values: { nftAddress: string; tokenId: number; priceEth: string; royaltyBps: number }) =>
-      createListing(values),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["listings"] });
-    },
-  });
-
-  return (
-    <main className="min-h-screen px-6 py-8 max-w-5xl mx-auto space-y-8">
-      <header className="space-y-2">
-        <h1 className="text-3xl font-semibold">NFT Marketplace with Royalties</h1>
-        <p className="text-sm text-gray-400">
-          List NFTs, configure royalty basis points, and allow buyers to purchase listed tokens.
-        </p>
-      </header>
-
-      <section className="space-y-4">
-        <h2 className="text-lg font-medium">Create Listing</h2>
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <input
-            className="px-2 py-1 rounded border border-gray-700 bg-transparent text-sm"
-            placeholder="NFT contract address"
-            value={form.nftAddress}
-            onChange={(e) => setForm((f) => ({ ...f, nftAddress: e.target.value }))}
-          />
-          <input
-            className="px-2 py-1 rounded border border-gray-700 bg-transparent text-sm"
-            placeholder="Token ID"
-            value={form.tokenId}
-            onChange={(e) => setForm((f) => ({ ...f, tokenId: e.target.value }))}
-          />
-          <input
-            className="px-2 py-1 rounded border border-gray-700 bg-transparent text-sm"
-            placeholder="Price (ETH)"
-            value={form.priceEth}
-            onChange={(e) => setForm((f) => ({ ...f, priceEth: e.target.value }))}
-          />
-          <input
-            className="px-2 py-1 rounded border border-gray-700 bg-transparent text-sm"
-            placeholder="Royalty (bps)"
-            value={form.royaltyBps}
-            onChange={(e) => setForm((f) => ({ ...f, royaltyBps: e.target.value }))}
-          />
-        </div>
-        <button
-          className="px-4 py-1 rounded bg-purple-600 text-sm font-medium disabled:opacity-60"
-          disabled={createListingMutation.isPending}
-          onClick={() =>
-            createListingMutation.mutate({
-              nftAddress: form.nftAddress,
-              tokenId: Number(form.tokenId || "0"),
-              priceEth: form.priceEth,
-              royaltyBps: Number(form.royaltyBps || "0"),
-            })
-          }
-        >
-          {createListingMutation.isPending ? "Listing..." : "List NFT"}
-        </button>
-        {createListingMutation.error instanceof Error && (
-          <p className="text-sm text-red-400">{createListingMutation.error.message}</p>
-        )}
-      </section>
-
-      <section className="space-y-3">
-        <h2 className="text-lg font-medium">Listings</h2>
-        {listingsQuery.isLoading && <p className="text-sm text-gray-400">Loading listings...</p>}
-        {listingsQuery.error instanceof Error && (
-          <p className="text-sm text-red-400">{listingsQuery.error.message}</p>
-        )}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {Array.isArray(listingsQuery.data) &&
-            listingsQuery.data.map((listing: any) => (
-              <div
-                key={listing.id.toString()}
-                className="border border-gray-800 rounded-lg p-3 space-y-1 text-sm bg-black/20"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-xs">#{listing.id.toString()}</span>
-                  <span className="text-xs text-gray-400">
-                    Royalty {listing.royaltyBps.toString()} bps
-                  </span>
-                </div>
-                <div className="text-xs text-gray-400 break-all">
-                  Seller {listing.seller}
-                  <br />
-                  NFT {listing.nftAddress}#{listing.tokenId.toString()}
-                </div>
-                <div className="text-sm font-medium mt-1">
-                  Price {listing.price.toString()} wei
-                </div>
-              </div>
-            ))}
-        </div>
-      </section>
-    </main>
-  );
-}`
-    );
     components.push(
-      `<div className="group rounded-lg border border-transparent px-5 py-4 transition-colors hover:border-gray-300 hover:bg-gray-100 hover:dark:border-neutral-700 hover:dark:bg-neutral-800/30">
-  <h2 className="mb-3 text-2xl font-semibold">NFT Marketplace with Royalties<span className="inline-block transition-transform group-hover:translate-x-1 motion-reduce:transform-none">-></span></h2>
-  <p className="m-0 max-w-[30ch] text-sm opacity-50">Trade NFTs with on-chain royalty logic and an API-backed listing index.</p>
-</div>`
+      `<div className="group relative p-8 rounded-[2.5rem] bg-slate-900 border border-white/5 hover:border-indigo-500/50 transition-all duration-500 overflow-hidden">
+        <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
+          <ShoppingCart className="h-24 w-24 text-indigo-500" />
+        </div>
+        <div className="relative z-10 space-y-6">
+          <div className="h-12 w-12 rounded-2xl bg-indigo-500/10 flex items-center justify-center border border-indigo-500/20 shadow-inner">
+            <ShoppingCart className="h-6 w-6 text-indigo-400" />
+          </div>
+          <div>
+            <h3 className="text-xl font-black text-white tracking-tight uppercase italic">NFT <span className="text-indigo-500">Market</span></h3>
+            <p className="text-xs font-medium text-slate-500 mt-1 uppercase tracking-widest">Protocol V1.0</p>
+          </div>
+          <p className="text-sm text-slate-400 leading-relaxed font-medium">
+            Advanced on-chain trading engine with automated royalty enforcement and low-latency discovery.
+          </p>
+          <div className="pt-4 flex items-center justify-between border-t border-white/5">
+            <div className="flex flex-col">
+              <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Status</span>
+              <span className="text-xs font-bold text-emerald-400">ACTIVE</span>
+            </div>
+            <button className="px-6 py-2.5 rounded-xl bg-indigo-600 text-white text-[10px] font-black uppercase tracking-[0.2em] hover:bg-indigo-500 hover:scale-[1.05] active:scale-95 transition-all shadow-lg shadow-indigo-600/20">
+              LAUNCH
+            </button>
+          </div>
+        </div>
+      </div>`
     );
   }
 
@@ -439,12 +488,13 @@ export default function Home() {
   ) {
     files.set("contracts/MyDAO.sol", CONTRACT_TEMPLATES.dao("MyDAO"));
     deps["ethers"] = deps["ethers"] || "^6.8.0";
-    deps["@tanstack/react-query"] = deps["@tanstack/react-query"] || "^5.0.0";
+    
     files.set(
-      "src/app/api/dao/route.ts",
-      `import { NextRequest, NextResponse } from "next/server";
+      "backend/routes/dao.ts",
+      `import { Router } from "express";
 import { JsonRpcProvider, Contract, Wallet } from "ethers";
 
+const router = Router();
 const rpcUrl = process.env.RPC_URL || "";
 const privateKey = process.env.PRIVATE_KEY || "";
 const daoAddress = process.env.DAO_CONTRACT_ADDRESS || "";
@@ -456,177 +506,52 @@ const abi = [
   "function proposals(uint256 id) public view returns (string description,uint256 voteCount,bool executed)"
 ];
 
-function getClient() {
-  const provider = new JsonRpcProvider(rpcUrl);
-  const wallet = privateKey ? new Wallet(privateKey, provider) : undefined;
-  const signerOrProvider = wallet || provider;
-  const contract = new Contract(daoAddress, abi, signerOrProvider);
-  return { contract, signer: wallet };
-}
+router.get("/proposals", async (req, res) => {
+  try {
+    const provider = new JsonRpcProvider(rpcUrl);
+    const contract = new Contract(daoAddress, abi, provider);
+    const count = await contract.proposalCount();
+    const proposals = [];
+    for (let i = 1; i <= Number(count); i++) {
+      const p = await contract.proposals(i);
+      proposals.push({ id: i, description: p.description, voteCount: p.voteCount.toString(), executed: p.executed });
+    }
+    res.json(proposals);
+  } catch (e) {
+    res.status(500).json({ error: "Failed to fetch proposals" });
+  }
+});
 
-export async function GET() {
-  const { contract } = getClient();
-  const count = await contract.proposalCount();
-  const proposals = [];
-  const total = Number(count.toString());
-  for (let i = 1; i <= total; i++) {
-    const p = await contract.proposals(i);
-    proposals.push({
-      id: i,
-      description: p.description,
-      voteCount: p.voteCount.toString(),
-      executed: p.executed,
-    });
-  }
-  return NextResponse.json(proposals);
-}
-
-export async function POST(req: NextRequest) {
-  const { contract, signer } = getClient();
-  if (!signer) {
-    return NextResponse.json({ error: "Missing PRIVATE_KEY for DAO actions" }, { status: 500 });
-  }
-  const body = await req.json();
-  if (body.action === "create") {
-    const tx = await contract.createProposal(body.description || "");
-    const receipt = await tx.wait();
-    return NextResponse.json({ hash: receipt.hash });
-  }
-  if (body.action === "vote") {
-    const tx = await contract.vote(body.proposalId);
-    const receipt = await tx.wait();
-    return NextResponse.json({ hash: receipt.hash });
-  }
-  return NextResponse.json({ error: "Unsupported action" }, { status: 400 });
-}`
+export default router;`
     );
-    files.set(
-      "src/app/page.tsx",
-      `"use client";
 
-import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-
-async function fetchProposals() {
-  const res = await fetch("/api/dao");
-  if (!res.ok) throw new Error("Failed to load proposals");
-  return res.json();
-}
-
-async function createProposal(description: string) {
-  const res = await fetch("/api/dao", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "create", description }),
-  });
-  if (!res.ok) throw new Error("Failed to create proposal");
-  return res.json();
-}
-
-async function voteOnProposal(id: number) {
-  const res = await fetch("/api/dao", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "vote", proposalId: id }),
-  });
-  if (!res.ok) throw new Error("Failed to vote on proposal");
-  return res.json();
-}
-
-export default function Home() {
-  const queryClient = useQueryClient();
-  const [description, setDescription] = useState("");
-
-  const proposalsQuery = useQuery({ queryKey: ["proposals"], queryFn: fetchProposals });
-
-  const createProposalMutation = useMutation({
-    mutationFn: (value: string) => createProposal(value),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["proposals"] });
-      setDescription("");
-    },
-  });
-
-  const voteMutation = useMutation({
-    mutationFn: (id: number) => voteOnProposal(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["proposals"] });
-    },
-  });
-
-  return (
-    <main className="min-h-screen px-6 py-8 max-w-4xl mx-auto space-y-8">
-      <header className="space-y-2">
-        <h1 className="text-3xl font-semibold">DAO Governance</h1>
-        <p className="text-sm text-gray-400">
-          Create proposals and vote on-chain. Configure RPC_URL, PRIVATE_KEY and DAO_CONTRACT_ADDRESS in your environment.
-        </p>
-      </header>
-
-      <section className="space-y-4">
-        <h2 className="text-lg font-medium">New Proposal</h2>
-        <textarea
-          className="w-full px-3 py-2 rounded border border-gray-700 bg-transparent text-sm"
-          rows={3}
-          placeholder="Describe the proposal..."
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-        />
-        <button
-          className="px-4 py-1 rounded bg-emerald-600 text-sm font-medium disabled:opacity-60"
-          disabled={!description.trim() || createProposalMutation.isPending}
-          onClick={() => createProposalMutation.mutate(description)}
-        >
-          {createProposalMutation.isPending ? "Submitting..." : "Submit Proposal"}
-        </button>
-        {createProposalMutation.error instanceof Error && (
-          <p className="text-sm text-red-400">{createProposalMutation.error.message}</p>
-        )}
-      </section>
-
-      <section className="space-y-3">
-        <h2 className="text-lg font-medium">Proposals</h2>
-        {proposalsQuery.isLoading && <p className="text-sm text-gray-400">Loading proposals...</p>}
-        {proposalsQuery.error instanceof Error && (
-          <p className="text-sm text-red-400">{proposalsQuery.error.message}</p>
-        )}
-        <div className="space-y-3">
-          {Array.isArray(proposalsQuery.data) &&
-            proposalsQuery.data.map((p: any) => (
-              <div
-                key={p.id}
-                className="border border-gray-800 rounded-lg p-3 space-y-2 text-sm bg-black/20"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs">#{p.id}</span>
-                  <span className="text-xs text-gray-400">{p.voteCount} votes</span>
-                </div>
-                <p className="text-sm">{p.description}</p>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-gray-400">
-                    {p.executed ? "Executed" : "Active"}
-                  </span>
-                  <button
-                    className="px-3 py-1 rounded bg-indigo-600 text-xs font-medium disabled:opacity-60"
-                    disabled={voteMutation.isPending || p.executed}
-                    onClick={() => voteMutation.mutate(p.id)}
-                  >
-                    {voteMutation.isPending ? "Voting..." : "Vote"}
-                  </button>
-                </div>
-              </div>
-            ))}
-        </div>
-      </section>
-    </main>
-  );
-}`
-    );
     components.push(
-      `<div className="group rounded-lg border border-transparent px-5 py-4 transition-colors hover:border-gray-300 hover:bg-gray-100 hover:dark:border-neutral-700 hover:dark:bg-neutral-800/30">
-  <h2 className="mb-3 text-2xl font-semibold">DAO Governance<span className="inline-block transition-transform group-hover:translate-x-1 motion-reduce:transform-none">-></span></h2>
-  <p className="m-0 max-w-[30ch] text-sm opacity-50">On-chain proposals and voting with a React dashboard.</p>
-</div>`
+      `<div className="group relative p-8 rounded-[2.5rem] bg-slate-900 border border-white/5 hover:border-emerald-500/50 transition-all duration-500 overflow-hidden">
+        <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
+          <Vote className="h-24 w-24 text-emerald-500" />
+        </div>
+        <div className="relative z-10 space-y-6">
+          <div className="h-12 w-12 rounded-2xl bg-emerald-500/10 flex items-center justify-center border border-emerald-500/20 shadow-inner">
+            <Vote className="h-6 w-6 text-emerald-400" />
+          </div>
+          <div>
+            <h3 className="text-xl font-black text-white tracking-tight uppercase italic">DAO <span className="text-emerald-500">Gov</span></h3>
+            <p className="text-xs font-medium text-slate-500 mt-1 uppercase tracking-widest">Protocol V1.0</p>
+          </div>
+          <p className="text-sm text-slate-400 leading-relaxed font-medium">
+            Decentralized autonomous organization with on-chain proposal lifecycle and quadratic voting.
+          </p>
+          <div className="pt-4 flex items-center justify-between border-t border-white/5">
+            <div className="flex flex-col">
+              <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Status</span>
+              <span className="text-xs font-bold text-emerald-400">ACTIVE</span>
+            </div>
+            <button className="px-6 py-2.5 rounded-xl bg-emerald-600 text-white text-[10px] font-black uppercase tracking-[0.2em] hover:bg-emerald-500 hover:scale-[1.05] active:scale-95 transition-all shadow-lg shadow-emerald-600/20">
+              VOTE
+            </button>
+          </div>
+        </div>
+      </div>`
     );
   }
 
@@ -640,14 +565,14 @@ export default function Home() {
     files.set("contracts/Staking.sol", CONTRACT_TEMPLATES.staking("MyToken"));
     deps["@openzeppelin/contracts"] = "^5.0.0";
     deps["ethers"] = deps["ethers"] || "^6.8.0";
-    deps["@tanstack/react-query"] = deps["@tanstack/react-query"] || "^5.0.0";
+    
     files.set(
-      "src/app/api/staking/route.ts",
-      `import { NextRequest, NextResponse } from "next/server";
+      "backend/routes/staking.ts",
+      `import { Router } from "express";
 import { JsonRpcProvider, Contract, Wallet } from "ethers";
 
+const router = Router();
 const rpcUrl = process.env.RPC_URL || "";
-const privateKey = process.env.PRIVATE_KEY || "";
 const stakingAddress = process.env.STAKING_CONTRACT_ADDRESS || "";
 
 const abi = [
@@ -656,171 +581,202 @@ const abi = [
   "function balances(address user) public view returns (uint256)"
 ];
 
-function getClient() {
-  const provider = new JsonRpcProvider(rpcUrl);
-  const wallet = privateKey ? new Wallet(privateKey, provider) : undefined;
-  const signerOrProvider = wallet || provider;
-  const contract = new Contract(stakingAddress, abi, signerOrProvider);
-  return { contract, signer: wallet };
-}
+router.get("/balance/:address", async (req, res) => {
+  try {
+    const provider = new JsonRpcProvider(rpcUrl);
+    const contract = new Contract(stakingAddress, abi, provider);
+    const balance = await contract.balances(req.params.address);
+    res.json({ balance: balance.toString() });
+  } catch (e) {
+    res.status(500).json({ error: "Failed to fetch balance" });
+  }
+});
 
-export async function GET() {
-  const { contract, signer } = getClient();
-  if (!signer) {
-    return NextResponse.json({ balance: "0" });
-  }
-  const balance = await contract.balances(signer.address);
-  return NextResponse.json({ address: signer.address, balance: balance.toString() });
-}
-
-export async function POST(req: NextRequest) {
-  const { contract, signer } = getClient();
-  if (!signer) {
-    return NextResponse.json({ error: "Missing PRIVATE_KEY for staking actions" }, { status: 500 });
-  }
-  const body = await req.json();
-  if (body.action === "stake") {
-    const tx = await contract.stake(BigInt(body.amountWei));
-    const receipt = await tx.wait();
-    return NextResponse.json({ hash: receipt.hash });
-  }
-  if (body.action === "withdraw") {
-    const tx = await contract.withdraw(BigInt(body.amountWei));
-    const receipt = await tx.wait();
-    return NextResponse.json({ hash: receipt.hash });
-  }
-  return NextResponse.json({ error: "Unsupported action" }, { status: 400 });
-}`
+export default router;`
     );
-    files.set(
-      "src/app/page.tsx",
-      `"use client";
 
-import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+    components.push(
+      `<div className="group relative p-8 rounded-[2.5rem] bg-slate-900 border border-white/5 hover:border-blue-500/50 transition-all duration-500 overflow-hidden">
+        <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
+          <Lock className="h-24 w-24 text-blue-500" />
+        </div>
+        <div className="relative z-10 space-y-6">
+          <div className="h-12 w-12 rounded-2xl bg-blue-500/10 flex items-center justify-center border border-blue-500/20 shadow-inner">
+            <Lock className="h-6 w-6 text-blue-400" />
+          </div>
+          <div>
+            <h3 className="text-xl font-black text-white tracking-tight uppercase italic">Yield <span className="text-blue-500">Vault</span></h3>
+            <p className="text-xs font-medium text-slate-500 mt-1 uppercase tracking-widest">Protocol V1.0</p>
+          </div>
+          <p className="text-sm text-slate-400 leading-relaxed font-medium">
+            Non-custodial staking protocol with auto-compounding rewards and real-time yield tracking.
+          </p>
+          <div className="pt-4 flex items-center justify-between border-t border-white/5">
+            <div className="flex flex-col">
+              <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Status</span>
+              <span className="text-xs font-bold text-emerald-400">ACTIVE</span>
+            </div>
+            <button className="px-6 py-2.5 rounded-xl bg-blue-600 text-white text-[10px] font-black uppercase tracking-[0.2em] hover:bg-blue-500 hover:scale-[1.05] active:scale-95 transition-all shadow-lg shadow-blue-600/20">
+              STAKE
+            </button>
+          </div>
+        </div>
+      </div>`
+    );
+  }
 
-async function fetchStakingState() {
-  const res = await fetch("/api/staking");
-  if (!res.ok) throw new Error("Failed to load staking state");
-  return res.json();
-}
+  private applyDappAI(
+    files: Map<string, string>,
+    deps: Record<string, string>,
+    devDeps: Record<string, string>,
+    components: string[],
+    plan: ArchitecturePlan
+  ) {
+    deps["openai"] = "^4.20.0";
+    files.set("backend/routes/ai.ts", `import { Router } from "express";
+import { OpenAI } from "openai";
 
-async function performStake(amountWei: bigint) {
-  const res = await fetch("/api/staking", {
+const router = Router();
+
+const openai = new OpenAI({
+  apiKey: process.env.DAPP_AI_API_KEY,
+});
+
+router.post("/chat", async (req, res) => {
+  try {
+    const { message } = req.body;
+
+    if (!message) {
+      return res.status(400).json({ error: "Message is required" });
+    }
+
+    const completion = await openai.chat.completions.create({
+      model: "gpt-3.5-turbo",
+      messages: [{ role: "user", content: message }],
+    });
+
+    res.json({ reply: completion.choices[0].message.content });
+  } catch (error) {
+    console.error("Error with OpenAI API:", error);
+    res.status(500).json({ error: "Failed to get response from AI" });
+  }
+});
+
+export default router;`);
+
+    files.set("src/components/DappAI.tsx", `"use client";
+
+import { useState, FormEvent } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { Bot, Send, Loader } from "lucide-react";
+
+async function sendMessage(message: string): Promise<{ reply: string }> {
+  const response = await fetch("/backend/ai/chat", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "stake", amountWei: amountWei.toString() }),
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ message }),
   });
-  if (!res.ok) throw new Error("Failed to stake");
-  return res.json();
+
+  if (!response.ok) {
+    throw new Error("Failed to get response from AI");
+  }
+
+  return response.json();
 }
 
-async function performWithdraw(amountWei: bigint) {
-  const res = await fetch("/api/staking", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "withdraw", amountWei: amountWei.toString() }),
-  });
-  if (!res.ok) throw new Error("Failed to withdraw");
-  return res.json();
-}
+export function DappAI() {
+  const [messages, setMessages] = useState<{ role: "user" | "ai"; content: string }[]>([]);
+  const [input, setInput] = useState("");
 
-export default function Home() {
-  const queryClient = useQueryClient();
-  const [amount, setAmount] = useState("");
+  const mutation = useMutation({ 
+    mutationFn: sendMessage,
+    onSuccess: (data) => {
+        setMessages((prev) => [...prev, { role: "ai", content: data.reply }]);
+    }
+   });
 
-  const stakingQuery = useQuery({ queryKey: ["staking"], queryFn: fetchStakingState });
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!input.trim()) return;
 
-  const stakeMutation = useMutation({
-    mutationFn: (value: string) => {
-      const eth = parseFloat(value || "0");
-      const wei = BigInt(Math.floor(eth * 1e18));
-      return performStake(wei);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["staking"] });
-      setAmount("");
-    },
-  });
-
-  const withdrawMutation = useMutation({
-    mutationFn: (value: string) => {
-      const eth = parseFloat(value || "0");
-      const wei = BigInt(Math.floor(eth * 1e18));
-      return performWithdraw(wei);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["staking"] });
-      setAmount("");
-    },
-  });
-
-  const balance =
-    stakingQuery.data && typeof stakingQuery.data.balance === "string"
-      ? stakingQuery.data.balance
-      : "0";
+    setMessages((prev) => [...prev, { role: "user", content: input }]);
+    mutation.mutate(input);
+    setInput("");
+  };
 
   return (
-    <main className="min-h-screen px-6 py-8 max-w-md mx-auto space-y-8">
-      <header className="space-y-2">
-        <h1 className="text-3xl font-semibold">Staking Vault</h1>
-        <p className="text-sm text-gray-400">
-          Stake ERC20 tokens into a vault contract. Configure RPC_URL, PRIVATE_KEY and STAKING_CONTRACT_ADDRESS in your environment.
-        </p>
-      </header>
-
-      <section className="space-y-4">
-        <h2 className="text-lg font-medium">Your Position</h2>
-        {stakingQuery.isLoading && <p className="text-sm text-gray-400">Loading staking balance...</p>}
-        {stakingQuery.error instanceof Error && (
-          <p className="text-sm text-red-400">{stakingQuery.error.message}</p>
+    <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-6 flex flex-col h-[500px]">
+      <div className="flex items-center gap-3 mb-4">
+        <Bot className="h-6 w-6 text-purple-400" />
+        <h3 className="text-lg font-bold text-white">dApp Assistant</h3>
+      </div>
+      <div className="flex-1 overflow-y-auto pr-4 space-y-4">
+        {messages.map((msg, i) => (
+          <div key={i} className={\`flex gap-3 \${msg.role === "user" ? "justify-end" : ""}\`}>
+            <div className={\`rounded-lg px-4 py-2 max-w-[80%] text-sm \${msg.role === "user" ? "bg-purple-600 text-white" : "bg-slate-700 text-slate-200"}\`}>
+              {msg.content}
+            </div>
+          </div>
+        ))}
+        {mutation.isPending && (
+            <div className="flex justify-start gap-3">
+                <div className="rounded-lg px-4 py-2 bg-slate-700 text-slate-200 flex items-center gap-2">
+                    <Loader className="h-4 w-4 animate-spin" />
+                    <span>Thinking...</span>
+                </div>
+            </div>
         )}
-        <p className="text-sm">
-          Staked balance: <span className="font-mono">{balance}</span> wei
-        </p>
-      </section>
-
-      <section className="space-y-3">
-        <h2 className="text-lg font-medium">Stake or Withdraw</h2>
+      </div>
+      <form onSubmit={handleSubmit} className="mt-4 flex items-center gap-2">
         <input
-          className="w-full px-3 py-2 rounded border border-gray-700 bg-transparent text-sm"
-          placeholder="Amount in ETH"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
+          type="text"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="Ask your dApp AI..."
+          className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-4 py-2 text-sm text-white placeholder:text-slate-500 outline-none focus:ring-2 focus:ring-purple-500"
         />
-        <div className="flex gap-3">
-          <button
-            className="flex-1 px-4 py-1 rounded bg-emerald-600 text-sm font-medium disabled:opacity-60"
-            disabled={!amount.trim() || stakeMutation.isPending}
-            onClick={() => stakeMutation.mutate(amount)}
-          >
-            {stakeMutation.isPending ? "Staking..." : "Stake"}
-          </button>
-          <button
-            className="flex-1 px-4 py-1 rounded bg-red-600 text-sm font-medium disabled:opacity-60"
-            disabled={!amount.trim() || withdrawMutation.isPending}
-            onClick={() => withdrawMutation.mutate(amount)}
-          >
-            {withdrawMutation.isPending ? "Withdrawing..." : "Withdraw"}
-          </button>
-        </div>
-        {(stakeMutation.error instanceof Error || withdrawMutation.error instanceof Error) && (
-          <p className="text-sm text-red-400">
-            {(stakeMutation.error as Error | undefined)?.message ||
-              (withdrawMutation.error as Error | undefined)?.message}
-          </p>
-        )}
-      </section>
-    </main>
+        <button type="submit" className="bg-purple-600 text-white rounded-lg p-2 disabled:opacity-50" disabled={mutation.isPending}>
+          <Send className="h-5 w-5" />
+        </button>
+      </form>
+    </div>
   );
-}`
-    );
-    components.push(
-      `<div className="group rounded-lg border border-transparent px-5 py-4 transition-colors hover:border-gray-300 hover:bg-gray-100 hover:dark:border-neutral-700 hover:dark:bg-neutral-800/30">
-  <h2 className="mb-3 text-2xl font-semibold">Staking Vault<span className="inline-block transition-transform group-hover:translate-x-1 motion-reduce:transform-none">-></span></h2>
-  <p className="m-0 max-w-[30ch] text-sm opacity-50">Stake ERC20 tokens and manage your balance in a dedicated dashboard.</p>
-</div>`
-    );
+}
+`);
+
+    files.set("src/app/ai/page.tsx", `"use client";
+
+import { DappAI } from "@/components/DappAI";
+
+export default function AIPage() {
+  return (
+    <div className="min-h-screen bg-[#0b0f17] text-slate-200 flex items-center justify-center p-8">
+      <div className="w-full max-w-2xl">
+        <DappAI />
+      </div>
+    </div>
+  );
+}
+`);
+
+    const layout = files.get("src/app/layout.tsx");
+    if (layout) {
+        files.set("src/app/layout.tsx", layout.replace(
+            `<div className="flex items-center justify-between">
+          <h1 className="font-bold text-lg text-white">dApp</h1>
+          <ConnectButton />
+        </div>`,
+            `<div className="flex items-center justify-between">
+          <Link href="/" className="font-bold text-lg text-white">dApp</Link>
+          <div className="flex items-center gap-4">
+            <Link href="/ai" className="text-sm text-slate-300 hover:text-white">AI Chat</Link>
+            <ConnectButton />
+          </div>
+        </div>`
+        ));
+    }
   }
 
   private applySmartTemplate(
@@ -828,47 +784,171 @@ export default function Home() {
       files: Map<string, string>, 
       deps: Record<string, string>, 
       devDeps: Record<string, string>,
-      components: string[]
+      components: string[],
+      plan: ArchitecturePlan
   ) {
       switch (featureId) {
           case "erc20":
               files.set("contracts/MyToken.sol", CONTRACT_TEMPLATES.erc20("MyToken", "MTK"));
               deps["@openzeppelin/contracts"] = "^5.0.0";
+              deps["ethers"] = deps["ethers"] || "^6.8.0";
+
+              files.set(
+                "backend/routes/token.ts",
+                `import { Router } from "express";
+import { JsonRpcProvider, Contract, Wallet, parseUnits } from "ethers";
+
+const router = Router();
+const rpcUrl = process.env.RPC_URL || "";
+const privateKey = process.env.PRIVATE_KEY || "";
+const tokenAddress = process.env.TOKEN_CONTRACT_ADDRESS || "";
+
+const abi = [
+  "function name() view returns (string)",
+  "function symbol() view returns (string)",
+  "function totalSupply() view returns (uint256)",
+  "function balanceOf(address) view returns (uint256)",
+  "function transfer(address to, uint256 amount) returns (bool)",
+  "function mint(address to, uint256 amount) external"
+];
+
+router.get("/info", async (req, res) => {
+  try {
+    const provider = new JsonRpcProvider(rpcUrl);
+    const contract = new Contract(tokenAddress, abi, provider);
+    const [name, symbol, totalSupply] = await Promise.all([
+      contract.name(),
+      contract.symbol(),
+      contract.totalSupply()
+    ]);
+    res.json({ name, symbol, totalSupply: totalSupply.toString() });
+  } catch (e) {
+    res.status(500).json({ error: "Failed to fetch token info" });
+  }
+});
+
+router.post("/mint", async (req, res) => {
+  try {
+    const { to, amount } = req.body;
+    const provider = new JsonRpcProvider(rpcUrl);
+    const wallet = new Wallet(privateKey, provider);
+    const contract = new Contract(tokenAddress, abi, wallet);
+    const tx = await contract.mint(to, parseUnits(amount, 18));
+    await tx.wait();
+    res.json({ hash: tx.hash });
+  } catch (e) {
+    res.status(500).json({ error: "Failed to mint tokens" });
+  }
+});
+
+export default router;`
+              );
+
               components.push(`
-                <div className="group rounded-lg border border-transparent px-5 py-4 transition-colors hover:border-gray-300 hover:bg-gray-100 hover:dark:border-neutral-700 hover:dark:bg-neutral-800/30">
-                  <h2 className="mb-3 text-2xl font-semibold">ERC20 Token <span className="inline-block transition-transform group-hover:translate-x-1 motion-reduce:transform-none">-></span></h2>
-                  <p className="m-0 max-w-[30ch] text-sm opacity-50">Manage your custom ERC20 token with minting and burning.</p>
+                <div className="group relative p-8 rounded-[2.5rem] bg-slate-900 border border-white/5 hover:border-purple-500/50 transition-all duration-500 overflow-hidden">
+                  <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
+                    <Coins className="h-24 w-24 text-purple-500" />
+                  </div>
+                  <div className="relative z-10 space-y-6">
+                    <div className="h-12 w-12 rounded-2xl bg-purple-500/10 flex items-center justify-center border border-purple-500/20 shadow-inner">
+                      <Coins className="h-6 w-6 text-purple-400" />
+                    </div>
+                    <div>
+                      <h3 className="text-xl font-black text-white tracking-tight uppercase italic">Asset <span className="text-purple-500">Token</span></h3>
+                      <p className="text-xs font-medium text-slate-500 mt-1 uppercase tracking-widest">Protocol V1.0</p>
+                    </div>
+                    <p className="text-sm text-slate-400 leading-relaxed font-medium">
+                      High-throughput ERC20 asset with automated supply management and integrated treasury controls.
+                    </p>
+                    <div className="pt-4 flex items-center justify-between border-t border-white/5">
+                      <div className="flex flex-col">
+                        <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Status</span>
+                        <span className="text-xs font-bold text-emerald-400">ACTIVE</span>
+                      </div>
+                      <button className="px-6 py-2.5 rounded-xl bg-purple-600 text-white text-[10px] font-black uppercase tracking-[0.2em] hover:bg-purple-500 hover:scale-[1.05] active:scale-95 transition-all shadow-lg shadow-purple-600/20">
+                        MINT
+                      </button>
+                    </div>
+                  </div>
                 </div>
               `);
               break;
           case "erc721":
               files.set("contracts/MyNFT.sol", CONTRACT_TEMPLATES.erc721("MyNFT", "MNFT"));
               deps["@openzeppelin/contracts"] = "^5.0.0";
+              deps["ethers"] = deps["ethers"] || "^6.8.0";
+
+              files.set(
+                "backend/routes/nft.ts",
+                `import { Router } from "express";
+import { JsonRpcProvider, Contract, Wallet } from "ethers";
+
+const router = Router();
+const rpcUrl = process.env.RPC_URL || "";
+const privateKey = process.env.PRIVATE_KEY || "";
+const nftAddress = process.env.NFT_CONTRACT_ADDRESS || "";
+
+const abi = [
+  "function name() view returns (string)",
+  "function symbol() view returns (string)",
+  "function tokenURI(uint256) view returns (string)",
+  "function safeMint(address to, string uri) external"
+];
+
+router.post("/mint", async (req, res) => {
+  try {
+    const { to, uri } = req.body;
+    const provider = new JsonRpcProvider(rpcUrl);
+    const wallet = new Wallet(privateKey, provider);
+    const contract = new Contract(nftAddress, abi, wallet);
+    const tx = await contract.safeMint(to, uri);
+    await tx.wait();
+    res.json({ hash: tx.hash });
+  } catch (e) {
+    res.status(500).json({ error: "Failed to mint NFT" });
+  }
+});
+
+export default router;`
+              );
+
               components.push(`
-                <div className="group rounded-lg border border-transparent px-5 py-4 transition-colors hover:border-gray-300 hover:bg-gray-100 hover:dark:border-neutral-700 hover:dark:bg-neutral-800/30">
-                  <h2 className="mb-3 text-2xl font-semibold">NFT Collection <span className="inline-block transition-transform group-hover:translate-x-1 motion-reduce:transform-none">-></span></h2>
-                  <p className="m-0 max-w-[30ch] text-sm opacity-50">Mint and view your ERC721 NFT collection.</p>
+                <div className="group relative p-8 rounded-[2.5rem] bg-slate-900 border border-white/5 hover:border-blue-500/50 transition-all duration-500 overflow-hidden">
+                  <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
+                    <Zap className="h-24 w-24 text-blue-500" />
+                  </div>
+                  <div className="relative z-10 space-y-6">
+                    <div className="h-12 w-12 rounded-2xl bg-blue-500/10 flex items-center justify-center border border-blue-500/20 shadow-inner">
+                      <Zap className="h-6 w-6 text-blue-400" />
+                    </div>
+                    <div>
+                      <h3 className="text-xl font-black text-white tracking-tight uppercase italic">NFT <span className="text-blue-500">Collection</span></h3>
+                      <p className="text-xs font-medium text-slate-500 mt-1 uppercase tracking-widest">Protocol V1.0</p>
+                    </div>
+                    <p className="text-sm text-slate-400 leading-relaxed font-medium">
+                      Enterprise-grade NFT collection with optimized gas minting and integrated metadata management.
+                    </p>
+                    <div className="pt-4 flex items-center justify-between border-t border-white/5">
+                      <div className="flex flex-col">
+                        <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Status</span>
+                        <span className="text-xs font-bold text-emerald-400">ACTIVE</span>
+                      </div>
+                      <button className="px-6 py-2.5 rounded-xl bg-blue-600 text-white text-[10px] font-black uppercase tracking-[0.2em] hover:bg-blue-500 hover:scale-[1.05] active:scale-95 transition-all shadow-lg shadow-blue-600/20">
+                        MINT
+                      </button>
+                    </div>
+                  </div>
                 </div>
               `);
               break;
           case "dao":
-              files.set("contracts/MyDAO.sol", CONTRACT_TEMPLATES.dao("MyDAO"));
-              components.push(`
-                <div className="group rounded-lg border border-transparent px-5 py-4 transition-colors hover:border-gray-300 hover:bg-gray-100 hover:dark:border-neutral-700 hover:dark:bg-neutral-800/30">
-                  <h2 className="mb-3 text-2xl font-semibold">DAO Governance <span className="inline-block transition-transform group-hover:translate-x-1 motion-reduce:transform-none">-></span></h2>
-                  <p className="m-0 max-w-[30ch] text-sm opacity-50">Create proposals and vote on governance decisions.</p>
-                </div>
-              `);
+              this.applyDaoApp(files, deps, devDeps, components, plan);
               break;
            case "staking":
-              files.set("contracts/Staking.sol", CONTRACT_TEMPLATES.staking("MyToken"));
-              deps["@openzeppelin/contracts"] = "^5.0.0";
-              components.push(`
-                <div className="group rounded-lg border border-transparent px-5 py-4 transition-colors hover:border-gray-300 hover:bg-gray-100 hover:dark:border-neutral-700 hover:dark:bg-neutral-800/30">
-                  <h2 className="mb-3 text-2xl font-semibold">Staking Vault <span className="inline-block transition-transform group-hover:translate-x-1 motion-reduce:transform-none">-></span></h2>
-                  <p className="m-0 max-w-[30ch] text-sm opacity-50">Stake tokens to earn rewards over time.</p>
-                </div>
-              `);
+              this.applyStakingApp(files, deps, devDeps, components, plan);
+              break;
+          case "dapp-ai":
+              this.applyDappAI(files, deps, devDeps, components, plan);
               break;
       }
   }
@@ -886,7 +966,16 @@ export default function Home() {
       "- Frontend app in /src/app",
       "- Scripts and tooling in /scripts and /config",
       "",
-      "Configure RPC_URL, PRIVATE_KEY and MARKETPLACE_ADDRESS in your .env file before running deployments."
+      "Setup:",
+      "",
+      "- Install: npm install",
+      "- Dev server: npm run dev",
+      "- Compile contracts: npm run compile",
+      "- Deploy contracts: npm run deploy",
+      "",
+      "Environment:",
+      "",
+      "- Copy .env.example to .env and fill values before calling contract-backed API routes."
     ];
     files.set("README.md", lines.join("\n"));
   }

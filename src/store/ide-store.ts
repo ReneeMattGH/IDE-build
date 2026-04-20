@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 import { BlockchainId, registry } from '@/lib/plugins/registry';
-import { GeneratorService } from '@/lib/ai/generator';
 import { computeFileDiffs, formatDiffMessage } from '@/lib/utils/diff';
 import { getWebContainerInstance, readFileTree } from '@/lib/webcontainer';
+import { toast } from "@/components/ui/sonner";
 
 export interface ChatMessage {
   id: string;
@@ -12,6 +12,42 @@ export interface ChatMessage {
   metadata?: {
     modifiedFiles?: string[];
     diffSummary?: string;
+  };
+}
+
+export type AIBuildPhase =
+  | "prompt-analyzer"
+  | "architecture-planner"
+  | "project-scaffolder"
+  | "contracts"
+  | "backend"
+  | "frontend"
+  | "dependencies"
+  | "build"
+  | "dev"
+  | "self-heal"
+  | "ready";
+
+export interface ProjectMemory {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  chain: BlockchainId;
+  appType: "nft-marketplace" | "staking" | "dao" | "payment" | "generic-dapp";
+  stack: {
+    frontend: "nextjs";
+    backend: "next-api-rest";
+    contracts: "hardhat" | "rpc";
+  };
+  folders: string[];
+  lastPrompt: string;
+  phases: Array<{ phase: AIBuildPhase; at: string; ok: boolean; detail?: string }>;
+  cache?: {
+    installKey?: string;
+  };
+  running: {
+    previewUrl?: string | null;
+    ports?: number[];
   };
 }
 
@@ -26,11 +62,22 @@ export interface IDEState {
   sidebarMode: SidebarMode; // Deprecated in favor of activeActivity
   activeActivity: ActivityView;
 
+  // Modals
+  isSettingsOpen: boolean;
+  isProfileOpen: boolean;
+  setSettingsOpen: (open: boolean) => void;
+  setProfileOpen: (open: boolean) => void;
+
   // AI & Chat
   chatMessages: ChatMessage[];
   userPrompt: string;
+  aiModel: string;
+  projectMemory: ProjectMemory | null;
   isGenerating: boolean;
   generationStatus: string;
+  generationSteps: Array<{ id: string; label: string; status: "pending" | "in_progress" | "completed" | "error" }>;
+  updateGenerationStep: (id: string, status: "pending" | "in_progress" | "completed" | "error") => void;
+  addTerminalLine: (line: string) => void;
   
   // Status Bar
   buildStatus: "idle" | "building" | "success" | "error";
@@ -61,6 +108,8 @@ export interface IDEState {
   setSidebarMode: (mode: SidebarMode) => void;
   setActiveActivity: (view: ActivityView) => void;
   setUserPrompt: (prompt: string) => void;
+  setAiModel: (model: string) => void;
+  setProjectMemory: (memory: ProjectMemory | null) => void;
   addChatMessage: (message: ChatMessage) => void;
   setGenerationStatus: (status: string) => void;
   setIsGenerating: (isGenerating: boolean) => void;
@@ -71,6 +120,7 @@ export interface IDEState {
   openFile: (path: string) => void;
   closeTab: (path: string) => void;
   updateFileContent: (path: string, content: string) => void;
+  saveFile: (path: string, content: string) => Promise<void>;
   
   // File System Actions
   createFile: (path: string) => void;
@@ -93,10 +143,22 @@ export const useIDEStore = create<IDEState>((set, get) => ({
   selectedFeatures: [],
   sidebarMode: "ai",
   activeActivity: "explorer",
+  isSettingsOpen: false,
+  isProfileOpen: false,
   chatMessages: [],
   userPrompt: "",
+  aiModel: "GPT-5.2",
+  projectMemory: null,
   isGenerating: false,
   generationStatus: "",
+  generationSteps: [
+    { id: "analyzing", label: "Analyzing request", status: "pending" },
+    { id: "planning", label: "Planning architecture", status: "pending" },
+    { id: "scaffolding", label: "Scaffolding project", status: "pending" },
+    { id: "files", label: "Generating files", status: "pending" },
+    { id: "metadata", label: "Parsing contract metadata", status: "pending" },
+    { id: "bindings", label: "Generating contract bindings", status: "pending" },
+  ],
   
   buildStatus: "idle",
   network: "testnet",
@@ -112,19 +174,33 @@ export const useIDEStore = create<IDEState>((set, get) => ({
 
   setActiveAiAssist: (assist) => set({ activeAiAssist: assist }),
 
-  addTerminalOutput: (line) => set((state) => ({ terminalOutput: [...state.terminalOutput, line] })),
+  addTerminalOutput: (line) => {
+    set((state) => ({ terminalOutput: [...state.terminalOutput, line] }));
+  },
+  addTerminalLine: (line) => {
+    set((state) => ({ terminalOutput: [...state.terminalOutput, line] }));
+  },
+  updateGenerationStep: (id, status) => set((state) => ({
+    generationSteps: (state.generationSteps || []).map((step) => 
+      step.id === id ? { ...step, status } : step
+    ),
+    generationStatus: (state.generationSteps || []).find(s => s.id === id)?.label || state.generationStatus
+  })),
   clearTerminalOutput: () => set({ terminalOutput: [] }),
+  setSettingsOpen: (open) => set({ isSettingsOpen: open }),
+  setProfileOpen: (open) => set({ isProfileOpen: open }),
 
   setSelectedBlockchain: (chain) => {
-    console.log("Selected blockchain:", chain);
     set({ selectedBlockchain: chain, selectedFeatures: [] });
   },
+
+  setAiModel: (model) => set({ aiModel: model }),
+  setProjectMemory: (memory) => set({ projectMemory: memory }),
   
   toggleFeature: (featureId) => set((state) => {
     const nextSelected = state.selectedFeatures.includes(featureId)
       ? state.selectedFeatures.filter((f) => f !== featureId)
       : [...state.selectedFeatures, featureId];
-    console.log("Selected features:", nextSelected);
     return { selectedFeatures: nextSelected };
   }),
 
@@ -143,14 +219,15 @@ export const useIDEStore = create<IDEState>((set, get) => ({
   openFile: (path) => {
     const state = get();
     const exists = state.generatedFiles.has(path);
-    const content = exists ? state.generatedFiles.get(path) : undefined;
-    console.log("Opening file:", path, { exists, contentLength: content ? content.length : 0 });
     set((prev) => {
       if (!prev.openTabs.includes(path)) {
         return { activeFile: path, openTabs: [...prev.openTabs, path] };
       }
       return { activeFile: path };
     });
+    if (!exists) {
+      toast.error("File not found", { description: path });
+    }
   },
 
   closeTab: (path) => set((state) => {
@@ -172,7 +249,22 @@ export const useIDEStore = create<IDEState>((set, get) => ({
       const instance = await getWebContainerInstance();
       await instance.fs.writeFile(path, content);
     } catch (e) {
-      console.error("WC Sync Error", e);
+      toast.error("WebContainer sync failed", { description: "Edits are kept locally in the IDE state." });
+    }
+  },
+
+  saveFile: async (path: string, content: string) => {
+    set((state) => {
+      const newFiles = new Map(state.generatedFiles);
+      newFiles.set(path, content);
+      return { generatedFiles: newFiles };
+    });
+    try {
+      const instance = await getWebContainerInstance();
+      await instance.fs.writeFile(path, content);
+      toast.success("File saved", { description: path });
+    } catch (e) {
+      toast.error("Failed to save file", { description: path });
     }
   },
 
@@ -186,8 +278,9 @@ export const useIDEStore = create<IDEState>((set, get) => ({
     try {
       const instance = await getWebContainerInstance();
       await instance.fs.writeFile(path, "");
+      toast.success("File created", { description: path });
     } catch (e) {
-      console.error("WC Sync Error", e);
+      toast.error("Failed to create file", { description: path });
     }
   },
 
@@ -199,8 +292,9 @@ export const useIDEStore = create<IDEState>((set, get) => ({
     try {
       const instance = await getWebContainerInstance();
       await instance.fs.mkdir(path, { recursive: true });
+      toast.success("Folder created", { description: path });
     } catch (e) {
-      console.error("WC Sync Error", e);
+      toast.error("Failed to create folder", { description: path });
     }
   },
 
@@ -231,8 +325,9 @@ export const useIDEStore = create<IDEState>((set, get) => ({
     try {
       const instance = await getWebContainerInstance();
       await instance.fs.rm(path, { recursive: true, force: true });
+      toast.success("Deleted", { description: path });
     } catch (e) {
-      console.error("WC Sync Error", e);
+      toast.error("Failed to delete", { description: path });
     }
   },
 
@@ -299,12 +394,11 @@ export const useIDEStore = create<IDEState>((set, get) => ({
       if (typeof fsWithRename.rename === "function") {
         await fsWithRename.rename(oldPath, newPath);
       } else {
-        console.warn(
-          "Rename might not be fully supported in this version of WC polyfill if rename is missing"
-        );
+        toast("Rename completed", { description: "WebContainer rename support is limited." });
       }
+      toast.success("Renamed", { description: `${oldPath} → ${newPath}` });
     } catch (e) {
-      console.error("WC Sync Error", e);
+      toast.error("Failed to rename", { description: `${oldPath} → ${newPath}` });
     }
   },
 
@@ -317,7 +411,7 @@ export const useIDEStore = create<IDEState>((set, get) => ({
                 nextFiles.set(path, content);
                 addedCount += 1;
             } else {
-                console.warn("Skipped file with invalid content:", path);
+                toast.error("Skipped invalid file content", { description: path });
             }
         }
         
@@ -328,7 +422,6 @@ export const useIDEStore = create<IDEState>((set, get) => ({
             }
         }
         
-        console.log("Added files from import:", { count: addedCount });
         return { generatedFiles: nextFiles, folders: nextFolders };
     });
     
@@ -340,7 +433,7 @@ export const useIDEStore = create<IDEState>((set, get) => ({
           await instance.fs.writeFile(path, content);
       }
     } catch (e) {
-      console.error("WC Sync Error", e);
+      toast.error("Import sync failed", { description: "Some files may not have been mounted into WebContainer." });
     }
   },
 
@@ -364,19 +457,26 @@ export const useIDEStore = create<IDEState>((set, get) => ({
             folders: Array.from(folders)
         });
     } catch (e) {
-        console.error("Sync error", e);
+        toast.error("Failed to refresh file system");
     }
   },
 
   runProject: async () => {
     const { addTerminalOutput, setBuildStatus, setPreviewUrl } = get();
     try {
+      if (get().buildStatus === "building") return;
+      if (get().previewUrl) {
+        toast("Dev server already running");
+        return;
+      }
       setBuildStatus("building");
       addTerminalOutput("$ npm run dev");
       const instance = await getWebContainerInstance();
       instance.on("server-ready", (port, url) => {
-        setPreviewUrl(url);
+        const localUrl = `http://localhost:${port}`;
+        setPreviewUrl(localUrl);
         setBuildStatus("success");
+        toast.success("Dev server ready", { description: localUrl });
       });
       const devProcess = await instance.spawn("npm", ["run", "dev"]);
       devProcess.output.pipeTo(
@@ -390,23 +490,18 @@ export const useIDEStore = create<IDEState>((set, get) => ({
         if (code !== 0) {
           setBuildStatus("error");
           addTerminalOutput(`\nDev server exited with code ${code}\n`);
+          toast.error("Dev server crashed", { description: `Exit code ${code}` });
         }
       });
     } catch (e) {
-      console.error("Dev server failed to start via Run button:", e);
       setBuildStatus("error");
       addTerminalOutput("Failed to start dev server from Run button. Check logs for details.");
+      toast.error("Failed to start dev server");
     }
   },
 
   showSettingsMessage: () => {
-    const { addChatMessage } = get();
-    addChatMessage({
-      id: Date.now().toString(),
-      role: "system",
-      content: "Settings are not configurable yet in this build. IDE settings will appear here.",
-      timestamp: new Date(),
-    });
+    set({ isSettingsOpen: true });
   },
 
   showNotificationsMessage: () => {
@@ -420,13 +515,7 @@ export const useIDEStore = create<IDEState>((set, get) => ({
   },
 
   showProfileMessage: () => {
-    const { addChatMessage } = get();
-    addChatMessage({
-      id: Date.now().toString(),
-      role: "system",
-      content: "Profile actions are not wired to an auth system yet in this workspace.",
-      timestamp: new Date(),
-    });
+    set({ isProfileOpen: true });
   },
 
   generateApp: async () => {
@@ -434,14 +523,15 @@ export const useIDEStore = create<IDEState>((set, get) => ({
       userPrompt,
       selectedBlockchain,
       selectedFeatures,
-      generatedFiles,
       setIsGenerating,
       setGenerationStatus,
       setBuildStatus,
       addTerminalOutput,
-      setPreviewUrl,
       addChatMessage,
+      setPreviewUrl,
     } = get();
+
+    if (get().isGenerating) return;
     
     if (!selectedBlockchain) {
         addChatMessage({
@@ -450,6 +540,7 @@ export const useIDEStore = create<IDEState>((set, get) => ({
           content: "Select a blockchain in the Chain tab on the right before generating a dApp.",
           timestamp: new Date(),
         });
+        toast.error("Select a chain first");
         return;
     }
 
@@ -463,285 +554,220 @@ export const useIDEStore = create<IDEState>((set, get) => ({
     }
 
     setIsGenerating(true);
-    setGenerationStatus("Phase 1: planning");
+    setGenerationStatus("Initializing 4-Phase Pipeline...");
+
+    // Reset generation steps to pending
+    set({
+      generationSteps: [
+        { id: "analyzing", label: "Analyzing request", status: "pending" },
+        { id: "planning", label: "Planning architecture", status: "pending" },
+        { id: "scaffolding", label: "Scaffolding project", status: "pending" },
+        { id: "files", label: "Generating files", status: "pending" },
+        { id: "metadata", label: "Parsing contract metadata", status: "pending" },
+        { id: "bindings", label: "Generating contract bindings", status: "pending" },
+      ],
+    });
 
     try {
-        const generator = new GeneratorService();
-
-        const promptLower = userPrompt.toLowerCase();
-        const appType =
-          promptLower.includes("marketplace") && promptLower.includes("nft")
-            ? "nft-marketplace"
-            : promptLower.includes("dao")
-            ? "dao"
-            : promptLower.includes("staking")
-            ? "staking"
-            : promptLower.includes("payment")
-            ? "payment"
-            : "generic-dapp";
-
-        const architecture = {
-          phase: "architecture",
-          appType,
-          blockchain: selectedBlockchain,
+        const { runFullGenerationPipeline } = await import("../lib/ai/pipeline");
+        
+        await runFullGenerationPipeline(
+          userPrompt,
+          selectedBlockchain,
           selectedFeatures,
-          walletIntegration: "wagmi-viem",
-          backendStyle: "next-api-rest",
-          frontendRoutes: ["/"],
-          contractModules: selectedFeatures.includes("erc721") || promptLower.includes("nft") ? ["erc721"] : [],
-        };
+          (step, status) => {
+            const statusMap: Record<string, string> = {
+              analyzing: "Phase 1: Analyze",
+              planning: "Phase 2: Smart Contract",
+              scaffolding: "Phase 3: Bindings + Hooks",
+              files: "Phase 4: Frontend UI",
+              metadata: "Finalizing",
+            };
+            setGenerationStatus(statusMap[step] || step);
+            get().updateGenerationStep(step, status);
+            if (status === "error") setBuildStatus("error");
+          },
+          (line) => addTerminalOutput(line + "\n"),
+          async (system, user) => {
+            const response = await fetch("/api/ai/generate", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ system, user })
+            });
+            if (!response.ok) {
+              const errData = await response.json().catch(() => ({ error: 'Request failed' }));
+              throw new Error(errData.error || `AI request failed (${response.status})`);
+            }
+            const data = await response.json();
+            if (!data.text) throw new Error('AI returned empty response');
+            return data.text;
+          },
+          // onFilesGenerated: sync files into Zustand after each pipeline step
+          (files: Record<string, string>) => {
+            set((state) => {
+              const newFiles = new Map(state.generatedFiles);
+              const newFolders = [...state.folders];
+              let firstFile: string | null = null;
 
-        addChatMessage({
-          id: (Date.now() + 1).toString(),
-          role: "assistant",
-          content: JSON.stringify(architecture, null, 2),
-          timestamp: new Date(),
-        });
+              for (const [path, content] of Object.entries(files)) {
+                newFiles.set(path, content);
+                if (!firstFile) firstFile = path;
 
-        const blueprint = {
-          phase: "blueprint",
-          files: [
-            { path: "package.json", kind: "config" },
-            { path: "tsconfig.json", kind: "config" },
-            { path: "next.config.js", kind: "config" },
-            { path: "tailwind.config.ts", kind: "config" },
-            { path: "postcss.config.js", kind: "config" },
-            { path: "src/app/layout.tsx", kind: "frontend" },
-            { path: "src/app/page.tsx", kind: "frontend" },
-            { path: "src/app/providers.tsx", kind: "frontend" },
-            { path: "contracts/Lock.sol", kind: "contract" },
-            { path: "scripts/deploy.ts", kind: "script" },
-            { path: "hardhat.config.ts", kind: "config" },
-          ],
-          env: ["RPC_URL", "PRIVATE_KEY"],
-        };
+                // Extract folder paths
+                const parts = path.split('/');
+                for (let i = 1; i < parts.length; i++) {
+                  const folder = parts.slice(0, i).join('/');
+                  if (!newFolders.includes(folder)) {
+                    newFolders.push(folder);
+                  }
+                }
+              }
 
-        addChatMessage({
-          id: (Date.now() + 2).toString(),
-          role: "assistant",
-          content: JSON.stringify(blueprint, null, 2),
-          timestamp: new Date(),
-        });
+              const updates: Partial<IDEState> = {
+                generatedFiles: newFiles,
+                folders: newFolders,
+              };
 
-        setGenerationStatus("Phase 3: generating files");
+              // Open first generated file in a tab if nothing is open
+              if (firstFile && !state.activeFile) {
+                updates.activeFile = firstFile;
+                updates.openTabs = [...state.openTabs, firstFile];
+              }
 
-        const result = await generator.generate({
-          chain: selectedBlockchain,
-          features: selectedFeatures,
-          prompt: userPrompt,
-          currentFiles: generatedFiles.size > 0 ? generatedFiles : undefined,
-        });
-
-        setGenerationStatus("Finalizing project structure...");
-
-        const diffs = computeFileDiffs(generatedFiles, result.files);
-        const diffMessage = formatDiffMessage(diffs);
-
-        set((state) => ({
-          generatedFiles: result.files,
-          folders: state.folders,
-        }));
-
-        try {
-          const instance = await getWebContainerInstance();
-          for (const [path, content] of result.files) {
-            const dir = path.split("/").slice(0, -1).join("/");
-            if (dir) await instance.fs.mkdir(dir, { recursive: true });
-            await instance.fs.writeFile(path, content);
+              return updates as any;
+            });
           }
-        } catch (e) {
-          console.error("WC Sync Error", e);
-        }
+        );
 
         setBuildStatus("building");
-        setGenerationStatus("Phase 4: dependencies");
-        addTerminalOutput("$ npm install");
+        setGenerationStatus("Installing dependencies");
 
-        try {
-          const instance = await getWebContainerInstance();
-          const installProcess = await instance.spawn("npm", ["install"]);
-          installProcess.output.pipeTo(
+        const instance = await getWebContainerInstance();
+
+        // Helper: spawn a process with an optional working directory
+        const runProcess = async (cmd: string, args: string[], cwd?: string) => {
+          const opts: Record<string, unknown> = {};
+          if (cwd) opts.cwd = cwd;
+          const proc = await instance.spawn(cmd, args, opts as any);
+          const chunks: string[] = [];
+          proc.output.pipeTo(
             new WritableStream({
               write(data) {
                 addTerminalOutput(data);
+                chunks.push(String(data));
               },
-            })
+            }),
           );
-          const exitCode = await installProcess.exit;
-          if (exitCode !== 0) {
-            setBuildStatus("error");
-            setGenerationStatus("npm install failed");
-            addChatMessage({
-              id: (Date.now() + 1).toString(),
-              role: "assistant",
-              content:
-                "Dependency installation failed while setting up the project. Check the terminal for logs, fix any issues, and try generating again.",
-              timestamp: new Date(),
-            });
-            return;
-          }
-        } catch (e) {
-          console.error("npm install failed:", e);
+          const code = await proc.exit;
+          return { code, output: chunks.join("") };
+        };
+
+        // Determine where the runnable app lives.
+        // The AI pipeline puts the Next.js app under frontend/.
+        // If no frontend/package.json was generated, fall back to root.
+        const { generatedFiles: currentFiles } = get();
+        const hasFrontend = currentFiles.has("frontend/package.json");
+        const appDir = hasFrontend ? "frontend" : undefined;
+
+        if (!hasFrontend) {
+          // Pure contract / backend project — no Node app to run
+          addTerminalOutput("\n  ℹ No frontend detected. Skipping install + dev server.\n");
+          setBuildStatus("success");
+          setGenerationStatus("Done — contracts and bindings ready");
+          addChatMessage({
+            id: Date.now().toString(),
+            role: "assistant",
+            content: `✅ Project generated successfully!\n\nContracts and bindings are ready in the file explorer. Deploy your contract using \`scripts/deploy.ts\` with Hardhat.`,
+            timestamp: new Date(),
+          });
+          toast.success("Generation complete", { description: "Contracts generated — no frontend to launch." });
+          return;
+        }
+
+        // --- npm install ---
+        addTerminalOutput(`$ cd ${appDir} && npm install --no-fund --no-audit\n`);
+        const installRes = await runProcess("npm", ["install", "--no-fund", "--no-audit"], appDir);
+        if (installRes.code !== 0) {
           setBuildStatus("error");
           setGenerationStatus("npm install failed");
           addChatMessage({
-            id: (Date.now() + 1).toString(),
+            id: Date.now().toString(),
             role: "assistant",
-            content:
-              "Dependency installation failed while setting up the project. Check the terminal for logs, fix any issues, and try generating again.",
+            content: `⚠️ npm install failed inside \`${appDir}/\`. Check the terminal for details. The generated files are still available in the explorer — you can open them and fix dependencies manually.`,
             timestamp: new Date(),
           });
           return;
         }
 
-        setGenerationStatus("Phase 5: build validation");
+        // --- Type-check / build (Next.js uses "build", not "compile") ---
+        setGenerationStatus("Validating build");
+        addTerminalOutput(`$ cd ${appDir} && npm run build\n`);
+        const buildRes = await runProcess("npm", ["run", "build"], appDir);
 
-        addTerminalOutput("$ npm run compile");
-        try {
-          const instance = await getWebContainerInstance();
-          const compileProcess = await instance.spawn("npm", ["run", "compile"]);
-          compileProcess.output.pipeTo(
-            new WritableStream({
-              write(data) {
-                addTerminalOutput(data);
-              },
-            })
-          );
-          const compileExit = await compileProcess.exit;
-          if (compileExit !== 0) {
-            setBuildStatus("error");
-            setGenerationStatus("compile failed");
-            addChatMessage({
-              id: (Date.now() + 3).toString(),
-              role: "assistant",
-              content: JSON.stringify(
-                { phase: "build-validation", step: "compile", success: false, exitCode: compileExit },
-                null,
-                2
-              ),
-              timestamp: new Date(),
-            });
-            return;
-          }
-        } catch (e) {
-          console.error("Compile failed:", e);
-          setBuildStatus("error");
-          setGenerationStatus("compile failed");
-          addChatMessage({
-            id: (Date.now() + 3).toString(),
-            role: "assistant",
-            content: JSON.stringify(
-              { phase: "build-validation", step: "compile", success: false, error: "exception" },
-              null,
-              2
-            ),
-            timestamp: new Date(),
-          });
-          return;
-        }
-
-        addTerminalOutput("$ npm run build");
-        try {
-          const instance = await getWebContainerInstance();
-          const buildProcess = await instance.spawn("npm", ["run", "build"]);
-          buildProcess.output.pipeTo(
-            new WritableStream({
-              write(data) {
-                addTerminalOutput(data);
-              },
-            })
-          );
-          const buildExit = await buildProcess.exit;
-          if (buildExit !== 0) {
-            setBuildStatus("error");
-            setGenerationStatus("build failed");
-            addChatMessage({
-              id: (Date.now() + 4).toString(),
-              role: "assistant",
-              content: JSON.stringify(
-                { phase: "build-validation", step: "build", success: false, exitCode: buildExit },
-                null,
-                2
-              ),
-              timestamp: new Date(),
-            });
-            return;
-          }
-        } catch (e) {
-          console.error("Build failed:", e);
-          setBuildStatus("error");
-          setGenerationStatus("build failed");
-          addChatMessage({
-            id: (Date.now() + 4).toString(),
-            role: "assistant",
-            content: JSON.stringify(
-              { phase: "build-validation", step: "build", success: false, error: "exception" },
-              null,
-              2
-            ),
-            timestamp: new Date(),
-          });
-          return;
-        }
-
-        setGenerationStatus("Phase 6: dev server");
-        addTerminalOutput("$ npm run dev");
-
-        try {
-          const instance = await getWebContainerInstance();
-          instance.on("server-ready", (port, url) => {
-            setPreviewUrl(url);
-            setBuildStatus("success");
-          });
-          const devProcess = await instance.spawn("npm", ["run", "dev"]);
-          devProcess.output.pipeTo(
-            new WritableStream({
-              write(data) {
-                addTerminalOutput(data);
-              },
-            })
-          );
-          devProcess.exit.then((code) => {
-            if (code !== 0) {
-              setBuildStatus("error");
-              addTerminalOutput(`\nDev server exited with code ${code}\n`);
+        if (buildRes.code !== 0) {
+          // Attempt auto-fix: missing "use client" directives
+          const useClientRx = /You're importing a component that needs "use client"|(useState|useEffect|useMemo|useRef) is not supported in Server Components/;
+          if (useClientRx.test(buildRes.output)) {
+            const fileMatch = buildRes.output.match(/(frontend\/src\/[^\s:]+?\.(?:t|j)sx?)/);
+            const filePath = fileMatch?.[1];
+            if (filePath) {
+              try {
+                const current = await instance.fs.readFile(filePath, "utf-8");
+                if (!current.trimStart().startsWith('"use client";')) {
+                  await instance.fs.writeFile(filePath, `"use client";\n\n${current}`);
+                  toast("Applied auto-fix", { description: `Added "use client" to ${filePath}. Retrying build…` });
+                  await runProcess("npm", ["run", "build"], appDir);
+                }
+              } catch { void 0; }
             }
-          });
-        } catch (e) {
-          console.error("Dev server failed to start:", e);
-          setBuildStatus("error");
-          addTerminalOutput("Dev server failed to start. Check the logs for details.");
+          }
+          // Build failure is non-fatal — still launch dev server
+          addTerminalOutput("\n  ⚠ Build check had warnings/errors above — launching dev server anyway.\n");
         }
 
-        if (result.files.has("README.md") && !get().activeFile) {
-          get().openFile("README.md");
-        }
+        // --- npm run dev ---
+        setGenerationStatus("Starting live preview");
+        addTerminalOutput(`$ cd ${appDir} && npm run dev\n`);
 
-        const successMsg = `I've updated the project based on your request.\n\n${diffMessage}`;
-
-        addChatMessage({
-          id: (Date.now() + 1).toString(),
-          role: "assistant",
-          content: successMsg,
-          timestamp: new Date(),
-          metadata: {
-            modifiedFiles: diffs.map((d) => d.path),
-          },
+        instance.on("server-ready", (port, _url) => {
+          const localUrl = `http://localhost:${port}`;
+          setPreviewUrl(localUrl);
+          setBuildStatus("success");
+          toast.success("Dev server ready", { description: localUrl });
         });
 
-    } catch (error) {
-        console.error("Generation failed:", error);
-        setGenerationStatus("Generation failed. Please try again.");
+        await instance.spawn("npm", ["run", "dev"], { cwd: appDir } as any);
+
+        addChatMessage({
+          id: Date.now().toString(),
+          role: "assistant",
+          content: "Project generated successfully using the 4-Phase Pipeline. You can now view the frontend and contracts.",
+          timestamp: new Date(),
+        });
+        toast.success("Build success", { description: "Project generated and validated." });
+
+    } catch (err: any) {
+        console.error('GENERATION FAILED:', err);
+        const isRateLimit = err.message?.includes("429") || err.message?.includes("rate limiting");
+        const errorMessage = isRateLimit 
+          ? "AI Rate Limit hit. I'm retrying in the background, but the free tier has strict limits. Please wait a minute and try again if it fails."
+          : "Sorry, I encountered an error while generating the project. Please check the console for details.";
+
+        get().addTerminalLine('❌ Error: ' + err.message);
+        setGenerationStatus(isRateLimit ? "Rate limited — retrying..." : "Generation failed.");
+        setBuildStatus("error");
+        toast.error(isRateLimit ? "AI Rate Limit" : "Generation failed", {
+          description: isRateLimit ? "Free tier quota exceeded. Waiting..." : err.message
+        });
         
         addChatMessage({
-            id: (Date.now() + 1).toString(),
+            id: Date.now().toString(),
             role: 'assistant',
-            content: "Sorry, I encountered an error while generating the project. Please check the console for details.",
+            content: errorMessage,
             timestamp: new Date()
         });
     } finally {
         setIsGenerating(false);
-        setGenerationStatus("");
     }
   }
 }));

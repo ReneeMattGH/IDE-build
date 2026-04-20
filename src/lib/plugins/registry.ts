@@ -60,7 +60,7 @@ class PluginRegistry {
         
         const catDef = FEATURE_CATEGORIES[catId];
         return {
-          id: catDef.id,
+          id: catDef.id as string,
           label: catDef.label,
           icon: catDef.icon,
           features

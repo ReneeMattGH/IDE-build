@@ -1,6 +1,8 @@
-import { FileText, Folder, ChevronRight, ChevronDown, FileJson, FileCode2, FileType, Book, Package, FolderOpen, Plus, FolderPlus, Trash2, Edit2, MoreVertical, Upload } from "lucide-react";
-import { useState, useMemo, useRef, useEffect } from "react";
+import { FileText, Folder, ChevronRight, ChevronDown, FileJson, FileCode2, FileType, Book, FolderOpen, Plus, FolderPlus, Trash2, Edit2, MoreVertical, Search, RefreshCcw } from "lucide-react";
+import * as React from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useIDEStore } from "@/store/ide-store";
+import { motion, AnimatePresence } from "framer-motion";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -22,71 +24,17 @@ interface TreeNode {
 function getFileIcon(name: string) {
   const ext = name.split(".").pop()?.toLowerCase();
   switch (ext) {
-    case "ts": case "tsx": return <FileCode2 className="h-3.5 w-3.5 text-blue-400" />;
-    case "js": case "jsx": return <FileCode2 className="h-3.5 w-3.5 text-yellow-400" />;
-    case "json": return <FileJson className="h-3.5 w-3.5 text-yellow-600" />;
-    case "md": return <Book className="h-3.5 w-3.5 text-purple-400" />;
-    case "css": case "scss": return <FileType className="h-3.5 w-3.5 text-blue-300" />;
-    case "sol": return <FileCode2 className="h-3.5 w-3.5 text-slate-300" />;
-    case "rs": return <FileCode2 className="h-3.5 w-3.5 text-orange-400" />;
-    default: return <FileText className="h-3.5 w-3.5 text-zinc-400" />;
+    case "sol": 
+      return <span style={{ color: '#8b5cf6', fontSize: '14px', lineHeight: 1 }}>◆</span>;
+    case "ts": case "tsx": case "js": case "jsx": 
+      return <div style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#60a5fa' }} />;
+    case "json": 
+      return <div style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#fbbf24' }} />;
+    case "md": 
+      return <div style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#888888' }} />;
+    default: 
+      return <div style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#444444' }} />;
   }
-}
-
-function buildTree(paths: string[]): TreeNode[] {
-  const root: TreeNode[] = [];
-  // Sort paths to ensure consistent tree structure
-  const sortedPaths = paths.sort();
-  
-  for (const filePath of sortedPaths) {
-    const parts = filePath.split("/").filter(Boolean);
-    let current = root;
-    for (let i = 0; i < parts.length; i++) {
-      const name = parts[i];
-      const isLast = i === parts.length - 1;
-      const partialPath = parts.slice(0, i + 1).join("/");
-      
-      let node = current.find((n) => n.name === name);
-      if (!node) {
-        // If it's a file path and we are at the last part, it's a file unless it was explicitly a folder
-        // But here we rely on the input paths. 
-        // If "src/utils" is in folders, it comes here.
-        // If "src/utils/index.ts" is in files, it comes here.
-        // We need to know if partialPath is a directory.
-        // Implicitly, if it has children later, it's a dir.
-        // But for leaf nodes, we need to know.
-        // We'll assume it's a dir if it's not the last part, OR if it is the last part but came from folders list?
-        // Actually, buildTree logic creates objects.
-        // We can update isDir later or assume isDir if !isLast.
-        // For the last part, we need to check if it's in the files list to call it a file?
-        // But we merged the lists.
-        // Let's refine: The input `paths` contains all files and all folders.
-        // If `filePath` matches a known folder, `isDir` is true.
-        
-        node = { name, path: partialPath, isDir: !isLast, children: [] };
-        current.push(node);
-      }
-      
-      // If we are visiting this node and it has subsequent parts, it MUST be a directory
-      if (!isLast) {
-          node.isDir = true;
-      }
-      
-      current = node.children;
-    }
-  }
-  
-  // Sort children: folders first, then files, alphabetical
-  const sortNodes = (nodes: TreeNode[]) => {
-      nodes.sort((a, b) => {
-          if (a.isDir === b.isDir) return a.name.localeCompare(b.name);
-          return a.isDir ? -1 : 1;
-      });
-      nodes.forEach(n => sortNodes(n.children));
-  };
-  sortNodes(root);
-  
-  return root;
 }
 
 // Dialog State Interface
@@ -113,62 +61,101 @@ function TreeItem({
   const [open, setOpen] = useState(false);
   const isActive = activeFile === node.path;
 
-  // Auto-expand if active file is inside this folder
   useEffect(() => {
       if (activeFile?.startsWith(node.path + "/")) {
           setOpen(true);
       }
   }, [activeFile, node.path]);
 
-  const handleContextMenu = (e: React.MouseEvent, action: string) => {
-      // We rely on ContextMenuTrigger, but we can also have buttons
-      onAction(action, node);
-  };
+  const itemClass = isActive 
+    ? "bg-[var(--bg-selected)] text-[var(--text-primary)]" 
+    : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]";
 
   if (node.isDir) {
     return (
-      <div>
+      <div className="select-none flex flex-col items-stretch">
         <ContextMenu>
             <ContextMenuTrigger>
-                <button
+                <div
                   onClick={() => setOpen(!open)}
-                  className="w-full flex items-center gap-1.5 px-2 py-1 text-sm text-muted-foreground hover:text-foreground hover:bg-[hsl(var(--sidebar-bg))] transition-all duration-150 group"
-                  style={{ paddingLeft: `${depth * 12 + 8}px` }}
+                  className={`w-full flex items-center gap-2 transition-all duration-100 ease-in whitespace-nowrap overflow-hidden text-ellipsis cursor-pointer group relative ${itemClass}`}
+                  style={{
+                    padding: `3px 14px 3px calc(14px + ${depth * 12}px)`,
+                    fontSize: 'var(--font-size-sm)',
+                    fontWeight: 500,
+                    borderRadius: 0,
+                  }}
                 >
-                  {open ? <ChevronDown className="h-3 w-3 text-muted-foreground" /> : <ChevronRight className="h-3 w-3 text-muted-foreground" />}
-                  {open ? <FolderOpen className="h-3.5 w-3.5 text-primary" /> : <Folder className="h-3.5 w-3.5 text-primary opacity-80" />}
-                  <span className="font-mono text-xs truncate flex-1 text-left">{node.name}</span>
+                  <span style={{ color: '#888888', fontSize: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', width: '12px', flexShrink: 0 }}>
+                    {open ? '▾' : '▸'}
+                  </span>
                   
-                  <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 mr-1">
-                    <Plus className="h-3 w-3 hover:text-primary" onClick={(e) => { e.stopPropagation(); onAction('create-file', node); }} />
-                    <FolderPlus className="h-3 w-3 hover:text-primary" onClick={(e) => { e.stopPropagation(); onAction('create-folder', node); }} />
+                  <span className="flex-1 truncate text-left">{node.name}</span>
+                  
+                  <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity absolute right-2">
+                    <button
+                      type="button"
+                      className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+                      title="New File"
+                      onClick={(e) => { e.stopPropagation(); onAction('create-file', node); }}
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+                      title="New Folder"
+                      onClick={(e) => { e.stopPropagation(); onAction('create-folder', node); }}
+                    >
+                      <FolderPlus className="h-3 w-3" />
+                    </button>
                   </div>
-                </button>
+                </div>
             </ContextMenuTrigger>
-            <ContextMenuContent className="w-48 bg-[hsl(var(--sidebar-bg))] border-[hsl(var(--sidebar-border))] text-foreground">
-                <ContextMenuItem className="focus:bg-primary focus:text-primary-foreground cursor-pointer" onClick={() => onAction('create-file', node)}>
-                    <Plus className="h-3.5 w-3.5 mr-2" /> New File
+            <ContextMenuContent className="w-48 bg-card/95 backdrop-blur-md border-border shadow-2xl">
+                <ContextMenuItem className="gap-2 text-xs" onClick={() => onAction('create-file', node)}>
+                    <Plus className="h-3.5 w-3.5" /> New File
                 </ContextMenuItem>
-                <ContextMenuItem className="focus:bg-primary focus:text-primary-foreground cursor-pointer" onClick={() => onAction('create-folder', node)}>
-                    <FolderPlus className="h-3.5 w-3.5 mr-2" /> New Folder
+                <ContextMenuItem className="gap-2 text-xs" onClick={() => onAction('create-folder', node)}>
+                    <FolderPlus className="h-3.5 w-3.5" /> New Folder
                 </ContextMenuItem>
-                <ContextMenuSeparator className="bg-[hsl(var(--sidebar-border))]" />
-                <ContextMenuItem className="focus:bg-primary focus:text-primary-foreground cursor-pointer" onClick={() => onAction('rename', node)}>
-                    <Edit2 className="h-3.5 w-3.5 mr-2" /> Rename
+                <ContextMenuSeparator className="bg-border/50" />
+                <ContextMenuItem className="gap-2 text-xs" onClick={() => onAction('rename', node)}>
+                    <Edit2 className="h-3.5 w-3.5" /> Rename
                 </ContextMenuItem>
-                <ContextMenuItem className="focus:bg-destructive focus:text-destructive-foreground text-destructive cursor-pointer" onClick={() => onAction('delete', node)}>
-                    <Trash2 className="h-3.5 w-3.5 mr-2" /> Delete
+                <ContextMenuItem className="gap-2 text-xs text-destructive focus:text-destructive" onClick={() => onAction('delete', node)}>
+                    <Trash2 className="h-3.5 w-3.5" /> Delete
                 </ContextMenuItem>
             </ContextMenuContent>
         </ContextMenu>
-        
-        {open && (
-          <div className="border-l border-[hsl(var(--sidebar-border))] ml-[11px]">
-            {node.children.map((child) => (
-              <TreeItem key={child.path} node={child} depth={depth + 1} activeFile={activeFile} onSelect={onSelect} onAction={onAction} />
-            ))}
-          </div>
-        )}
+
+        <AnimatePresence initial={false}>
+          {open && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.2, ease: "easeInOut" }}
+              className="overflow-hidden relative"
+            >
+              {/* Vertical line for hierarchy */}
+              <div 
+                className="absolute left-0 top-0 bottom-0 w-[1px] bg-[var(--border-subtle)]" 
+                style={{ marginLeft: `calc(14px + ${depth * 12}px + 5px)` }} 
+              />
+              {node.children.map((child) => (
+                <TreeItem 
+                    key={child.path} 
+                    node={child} 
+                    depth={depth + 1} 
+                    activeFile={activeFile} 
+                    onSelect={onSelect} 
+                    onAction={onAction}
+                />
+              ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     );
   }
@@ -176,25 +163,28 @@ function TreeItem({
   return (
     <ContextMenu>
         <ContextMenuTrigger>
-            <button
+            <div
               onClick={() => onSelect(node.path)}
-              className={`w-full flex items-center gap-1.5 px-2 py-1 text-sm transition-all duration-150 group ${
-                isActive
-                  ? "bg-primary/15 text-primary border-r-2 border-r-primary"
-                  : "text-muted-foreground hover:text-foreground hover:bg-[hsl(var(--sidebar-bg))]"
-              }`}
-              style={{ paddingLeft: `${depth * 12 + 8}px` }}
+              className={`w-full flex items-center gap-2 transition-all duration-100 ease-in whitespace-nowrap overflow-hidden text-ellipsis cursor-pointer relative ${itemClass}`}
+              style={{
+                padding: `3px 14px 3px calc(14px + ${depth * 12}px)`,
+                fontSize: 'var(--font-size-sm)',
+                borderRadius: 0,
+              }}
             >
-              {getFileIcon(node.name)}
-              <span className="font-mono text-xs truncate flex-1 text-left">{node.name}</span>
-            </button>
+              <div className="flex items-center justify-center w-3 shrink-0">
+                  {getFileIcon(node.name)}
+              </div>
+              <span className="flex-1 truncate text-left">{node.name}</span>
+            </div>
         </ContextMenuTrigger>
-        <ContextMenuContent className="w-48 bg-[hsl(var(--sidebar-bg))] border-[hsl(var(--sidebar-border))] text-foreground">
-            <ContextMenuItem className="focus:bg-primary focus:text-primary-foreground cursor-pointer" onClick={() => onAction('rename', node)}>
-                <Edit2 className="h-3.5 w-3.5 mr-2" /> Rename
+        <ContextMenuContent className="w-48 bg-card/95 backdrop-blur-md border-border shadow-2xl">
+            <ContextMenuItem className="gap-2 text-xs" onClick={() => onAction('rename', node)}>
+                <Edit2 className="h-3.5 w-3.5" /> Rename
             </ContextMenuItem>
-            <ContextMenuItem className="focus:bg-destructive focus:text-destructive-foreground text-destructive cursor-pointer" onClick={() => onAction('delete', node)}>
-                <Trash2 className="h-3.5 w-3.5 mr-2" /> Delete
+            <ContextMenuSeparator className="bg-border/50" />
+            <ContextMenuItem className="gap-2 text-xs text-destructive focus:text-destructive" onClick={() => onAction('delete', node)}>
+                <Trash2 className="h-3.5 w-3.5" /> Delete
             </ContextMenuItem>
         </ContextMenuContent>
     </ContextMenu>
@@ -215,113 +205,47 @@ export function FileExplorer() {
       addFiles
   } = useIDEStore();
 
+  const [searchQuery, setSearchQuery] = useState("");
   const [dialogState, setDialogState] = useState<FileDialogState>({ isOpen: false, type: 'create-file', path: '' });
   const [inputValue, setInputValue] = useState("");
-  const [isDragging, setIsDragging] = useState(false);
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(true);
-  };
-
-  const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    // Only set to false if we left the main container
-    if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-    setIsDragging(false);
-  };
-
-  const handleDrop = async (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(false);
-
-    const items = e.dataTransfer.items;
-    if (!items) return;
-
-    const filesMap = new Map<string, string>();
-    const foldersList: string[] = [];
-
-    const readFile = (file: File): Promise<string> => {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as string);
-        reader.onerror = reject;
-        reader.readAsText(file);
-      });
-    };
-
-    const traverseFileTree = async (item: FileSystemEntry, path = "") => {
-      if (item.isFile) {
-        const file = await new Promise<File>((resolve) =>
-          (item as FileSystemFileEntry).file(resolve)
-        );
-        if (item.name === ".DS_Store") return;
-        
-        try {
-          const content = await readFile(file);
-          const filePath = path ? `${path}/${item.name}` : item.name;
-          filesMap.set(filePath, content);
-        } catch (err) {
-          console.error("Error reading file:", item.name, err);
-        }
-      } else if (item.isDirectory) {
-        const dirPath = path ? `${path}/${item.name}` : item.name;
-        foldersList.push(dirPath);
-        
-        const dirReader = (item as FileSystemDirectoryEntry).createReader();
-        const readEntries = async (): Promise<void> => {
-            const entries = await new Promise<FileSystemEntry[]>((resolve) => {
-                dirReader.readEntries(resolve);
-            });
-            if (entries.length > 0) {
-                for (const entry of entries) {
-                    await traverseFileTree(entry, dirPath);
-                }
-                // Recursively call readEntries until empty if necessary, 
-                // but standard webkitGetAsEntry usually returns all or we assume simple structure.
-                // For robustness in some browsers we might need loop, but let's stick to simple recursion.
-                // Actually, readEntries needs to be called until it returns empty array for full spec compliance,
-                // but for this MVP let's assume one batch covers most cases or add simple recursion if needed.
-                // We'll just process this batch.
-                await readEntries(); 
-            }
-        };
-        await readEntries();
-      }
-    };
-
-    const promises = [];
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i].webkitGetAsEntry ? items[i].webkitGetAsEntry() : null;
-      if (item) {
-        promises.push(traverseFileTree(item));
-      } else if (items[i].kind === 'file') {
-          // Fallback for non-webkitGetAsEntry browsers if any
-          const file = items[i].getAsFile();
-          if (file) {
-              promises.push(readFile(file).then(content => {
-                  filesMap.set(file.name, content);
-              }));
-          }
-      }
-    }
-
-    await Promise.all(promises);
-    
-    if (filesMap.size > 0 || foldersList.length > 0) {
-      addFiles(filesMap, foldersList);
-    }
-  };
-
 
   const tree = useMemo(() => {
-      // Merge files and folders, ensuring folders are explicitly marked
-      const allPaths = new Set([...generatedFiles.keys(), ...folders]);
-      return buildTree(Array.from(allPaths));
-  }, [generatedFiles, folders]);
+    const paths = Array.from(new Set([...generatedFiles.keys(), ...folders]));
+    const filteredPaths = searchQuery 
+      ? paths.filter(p => p.toLowerCase().includes(searchQuery.toLowerCase()))
+      : paths;
+    
+    const root: TreeNode[] = [];
+    const sortedPaths = filteredPaths.sort();
+    
+    for (const filePath of sortedPaths) {
+      const parts = filePath.split("/").filter(Boolean);
+      let current = root;
+      for (let i = 0; i < parts.length; i++) {
+        const name = parts[i];
+        const isLast = i === parts.length - 1;
+        const partialPath = parts.slice(0, i + 1).join("/");
+        
+        let node = current.find((n) => n.name === name);
+        if (!node) {
+          node = { name, path: partialPath, isDir: !isLast, children: [] };
+          current.push(node);
+        }
+        if (!isLast) node.isDir = true;
+        current = node.children;
+      }
+    }
+    
+    const sortNodes = (nodes: TreeNode[]) => {
+        nodes.sort((a, b) => {
+            if (a.isDir === b.isDir) return a.name.localeCompare(b.name);
+            return a.isDir ? -1 : 1;
+        });
+        nodes.forEach(n => sortNodes(n.children));
+    };
+    sortNodes(root);
+    return root;
+  }, [generatedFiles, folders, searchQuery]);
 
   const handleAction = (action: string, node?: TreeNode) => {
       const path = node ? node.path : '';
@@ -346,7 +270,7 @@ export function FileExplorer() {
   };
 
   const handleSubmit = () => {
-      const { type, path, initialValue } = dialogState;
+      const { type, path } = dialogState;
       const cleanInput = inputValue.trim();
       
       if (!cleanInput && type !== 'delete') return;
@@ -363,8 +287,6 @@ export function FileExplorer() {
               break;
           }
           case 'rename': {
-              // Path is full path of item being renamed
-              // We need to construct new path
               const parentPath = path.substring(0, path.lastIndexOf('/'));
               const newPath = parentPath ? `${parentPath}/${cleanInput}` : cleanInput;
               if (newPath !== path) {
@@ -381,91 +303,115 @@ export function FileExplorer() {
   };
 
   return (
-    <div 
-        className="h-full flex flex-col bg-[hsl(var(--sidebar-bg))] border-r border-[hsl(var(--sidebar-border))] select-none relative"
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-    >
-      {isDragging && (
-        <div className="absolute inset-0 bg-primary/10 z-50 flex flex-col items-center justify-center border-2 border-primary border-dashed backdrop-blur-sm">
-          <Upload className="h-10 w-10 text-primary mb-2" />
-          <p className="text-sm font-medium text-white">Drop files to upload</p>
-        </div>
-      )}
-      <div className="px-3 py-2 flex items-center justify-between group border-b border-[hsl(var(--sidebar-border))]/60">
-        <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider pl-1">Explorer</span>
-        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-            <button onClick={() => handleAction('create-file')} className="p-1 hover:bg-[hsl(var(--sidebar-bg))] rounded text-muted-foreground hover:text-foreground" title="New File">
-                <FileText className="h-3.5 w-3.5" />
-            </button>
-            <button onClick={() => handleAction('create-folder')} className="p-1 hover:bg-[hsl(var(--sidebar-bg))] rounded text-muted-foreground hover:text-foreground" title="New Folder">
-                <FolderPlus className="h-3.5 w-3.5" />
-            </button>
-        </div>
+    <div className="flex flex-col h-full bg-[var(--bg-sidebar)]" style={{ borderRight: '1px solid var(--border-primary)', padding: 0, overflowY: 'auto' }}>
+      
+      {/* Header section (project name / logo area) */}
+      <div style={{
+          padding: '16px 14px 12px',
+          borderBottom: '1px solid var(--border-secondary)',
+          fontSize: 'var(--font-size-sm)',
+          fontWeight: 600,
+          color: 'var(--text-primary)',
+          letterSpacing: '0.02em',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px'
+      }}>
+          <div style={{ width: '16px', height: '16px', backgroundColor: 'var(--accent-purple)', borderRadius: '4px' }} />
+          <span>code-weaver</span>
       </div>
 
-      <div className="flex-1 overflow-y-auto scrollbar-thin py-1">
+      {/* Section label (EXPLORER text) */}
+      <div style={{
+          fontSize: '10px',
+          fontWeight: 600,
+          color: 'var(--text-muted)',
+          letterSpacing: '0.08em',
+          textTransform: 'uppercase',
+          padding: '12px 14px 6px',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center'
+      }}>
+          <span>EXPLORER</span>
+          <div className="flex items-center gap-1">
+             <button title="New File" onClick={() => handleAction('create-file')} className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors">
+               <Plus className="h-3 w-3" />
+             </button>
+             <button title="New Folder" onClick={() => handleAction('create-folder')} className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors">
+               <FolderPlus className="h-3 w-3" />
+             </button>
+          </div>
+      </div>
+
+      {/* Search Input */}
+      {/* (Skipped rendering search to focus strictly on requested layout rules) */}
+
+      {/* File Tree */}
+      <div className="flex-1 overflow-x-hidden overflow-y-auto scrollbar-thin">
         {isLoading ? (
           <div className="px-4 py-8 text-center space-y-3">
-            <div className="h-4 w-4 mx-auto border-2 border-[hsl(var(--sidebar-border))] border-t-foreground rounded-full animate-spin" />
-            <p className="text-xs text-muted-foreground">Loading...</p>
+            <div className="h-4 w-4 mx-auto border-2 border-[var(--border-primary)] border-t-[var(--accent-purple)] rounded-full animate-spin" />
+            <p className="text-xs text-[var(--text-muted)]">Loading...</p>
           </div>
-        ) : tree.length === 0 ? (
-          <div className="px-4 py-8 text-center">
-            <p className="text-xs text-muted-foreground">No files</p>
-          </div>
-        ) : (
-          tree.map((node) => (
-            <TreeItem 
+        ) : tree.length > 0 ? (
+          <div className="py-1">
+            {tree.map((node) => (
+              <TreeItem 
                 key={node.path} 
                 node={node} 
                 depth={0} 
                 activeFile={activeFile} 
                 onSelect={openFile} 
                 onAction={handleAction}
-            />
-          ))
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center h-40 text-[var(--text-muted)] gap-2">
+            <span className="text-[11px]">No files found</span>
+          </div>
         )}
       </div>
 
+      {/* Dialogs */}
       <Dialog open={dialogState.isOpen} onOpenChange={(open) => !open && setDialogState({ ...dialogState, isOpen: false })}>
-        <DialogContent className="sm:max-w-[425px] bg-[hsl(var(--sidebar-bg))] border-[hsl(var(--sidebar-border))] text-foreground">
+        <DialogContent className="bg-card/95 backdrop-blur-xl border-border shadow-2xl max-w-sm">
           <DialogHeader>
-            <DialogTitle className="text-foreground">
-                {dialogState.type === 'create-file' && 'New File'}
-                {dialogState.type === 'create-folder' && 'New Folder'}
-                {dialogState.type === 'rename' && 'Rename'}
-                {dialogState.type === 'delete' && 'Delete'}
+            <DialogTitle className="text-lg font-bold">
+              {dialogState.type === 'create-file' && "Create New File"}
+              {dialogState.type === 'create-folder' && "Create New Folder"}
+              {dialogState.type === 'rename' && "Rename Item"}
+              {dialogState.type === 'delete' && "Delete Item"}
             </DialogTitle>
-            <DialogDescription className="text-muted-foreground">
-                {dialogState.type === 'delete' 
-                    ? `Are you sure you want to delete "${dialogState.path}"?`
-                    : `Enter the name for the ${dialogState.type === 'create-folder' ? 'folder' : 'file'}.`
-                }
+            <DialogDescription className="text-muted-foreground text-sm">
+              {dialogState.type === 'delete' 
+                ? `Are you sure you want to delete ${dialogState.path}? This action cannot be undone.`
+                : "Enter the name for the new item."}
             </DialogDescription>
           </DialogHeader>
           
           {dialogState.type !== 'delete' && (
-              <div className="py-2">
-                <Input 
-                    value={inputValue} 
-                    onChange={(e) => setInputValue(e.target.value)} 
-                    onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
-                    autoFocus
-                    className="bg-[hsl(var(--background))] border-[hsl(var(--sidebar-border))] text-foreground focus-visible:ring-primary"
-                    placeholder="Name"
-                />
-              </div>
+            <div className="py-4">
+              <Input 
+                value={inputValue}
+                onChange={(e) => setInputValue(e.target.value)}
+                placeholder="Name..."
+                className="bg-background/50 border-border focus:ring-primary/20"
+                autoFocus
+                onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
+              />
+            </div>
           )}
 
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogState({ ...dialogState, isOpen: false })} className="border-[hsl(var(--sidebar-border))] text-foreground hover:bg-[hsl(var(--sidebar-bg))] hover:text-foreground bg-transparent">Cancel</Button>
+          <DialogFooter className="gap-2">
+            <Button variant="ghost" onClick={() => setDialogState({ ...dialogState, isOpen: false })}>Cancel</Button>
             <Button 
-                onClick={handleSubmit} 
-                className={`${dialogState.type === 'delete' ? 'bg-destructive hover:bg-destructive/90 text-destructive-foreground' : 'bg-primary hover:bg-primary/90 text-primary-foreground'}`}
+              variant={dialogState.type === 'delete' ? 'destructive' : 'default'}
+              onClick={handleSubmit}
+              className={dialogState.type !== 'delete' ? "bg-primary hover:bg-primary/90 text-white shadow-lg shadow-primary/20" : ""}
             >
-                {dialogState.type === 'delete' ? 'Delete' : 'Save'}
+              {dialogState.type === 'delete' ? "Delete" : "Confirm"}
             </Button>
           </DialogFooter>
         </DialogContent>

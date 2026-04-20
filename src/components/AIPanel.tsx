@@ -1,18 +1,38 @@
+import * as React from "react";
 import { useRef, useEffect } from "react";
-import { Send, Loader2, Bot, User, Sparkles, FileCode } from "lucide-react";
+import { ArrowUp, AtSign, Bot, FileCode, Hash, Image as ImageIcon, Loader2, Mic, Sparkles, User, Wand2, Paperclip, Send, BrainCircuit } from "lucide-react";
 import type { ChatMessage } from "@/store/ide-store";
+import { motion, AnimatePresence } from "framer-motion";
 
 interface AIPanelProps {
   messages: ChatMessage[];
   prompt: string;
+  model: string;
   isGenerating: boolean;
   generationStatus: string;
   onPromptChange: (value: string) => void;
+  onModelChange: (value: string) => void;
   onSubmit: () => void;
+  selectedBlockchain: string | null;
+  setSelectedBlockchain: (id: string) => void;
+  selectedFeatures: string[];
+  toggleFeature: (id: string) => void;
 }
 
-export function AIPanel({ messages, prompt, isGenerating, generationStatus, onPromptChange, onSubmit }: AIPanelProps) {
+export function AIPanel({
+  messages,
+  prompt,
+  isGenerating,
+  generationStatus,
+  onPromptChange,
+  onSubmit,
+  selectedBlockchain,
+  setSelectedBlockchain,
+  selectedFeatures,
+  toggleFeature,
+}: AIPanelProps) {
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -26,79 +46,95 @@ export function AIPanel({ messages, prompt, isGenerating, generationStatus, onPr
   };
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-[#161b22]">
-      <div className="flex-1 overflow-y-auto scrollbar-thin p-4 space-y-4">
-        {messages.length === 0 && !isGenerating && (
-          <div className="flex flex-col items-center justify-center h-full text-[#8b949e] text-center px-6 gap-4">
-            <div className="h-14 w-14 rounded-2xl bg-[#1f6feb]/10 flex items-center justify-center border border-[#1f6feb]/20">
-              <Sparkles className="h-7 w-7 text-[#58a6ff]" />
+    <div style={{
+      display: 'flex',
+      flexDirection: 'column',
+      height: '100%',
+      minHeight: 0,
+      background: 'var(--bg-panel)',
+      overflow: 'hidden'
+    }}>
+      {/* Messages Area */}
+      <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4 scrollbar-thin">
+        <AnimatePresence initial={false}>
+          {messages.length === 0 && !isGenerating ? (
+            <div className="flex flex-col items-center justify-center h-full text-center px-4 space-y-4">
+               <div style={{ width: '40px', height: '40px', background: 'var(--bg-card)', border: '1px solid var(--border-primary)', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                 <BrainCircuit className="h-5 w-5 text-[var(--accent-purple)]" />
+               </div>
+               <div className="space-y-1">
+                 <h3 className="text-sm font-bold text-[var(--text-primary)]">AI Assistant</h3>
+                 <p className="text-xs text-[var(--text-muted)] leading-relaxed max-w-[200px] mx-auto">
+                   Describe the dApp you want to build and I'll generate the architecture and code.
+                 </p>
+               </div>
             </div>
-            <div className="space-y-2">
-              <p className="text-sm font-medium text-[#c9d1d9]">AI Builder</p>
-              <p className="text-xs leading-relaxed text-[#8b949e]">
-                Describe the dApp you want to build. I'll generate the project scaffold with smart contracts, configurations, and frontend code.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {messages.map((msg) => (
-          <div
-            key={msg.id}
-            className={`flex gap-3 animate-fade-in ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-          >
-            {msg.role === "assistant" && (
-              <div className="flex-shrink-0 h-7 w-7 rounded-lg bg-[#1f6feb] flex items-center justify-center shadow-sm">
-                <Bot className="h-3.5 w-3.5 text-white" />
-              </div>
-            )}
-            {msg.role === "system" && (
-              <div className="flex-shrink-0 h-7 w-7 rounded-lg bg-[#30363d] flex items-center justify-center">
-                <Sparkles className="h-3.5 w-3.5 text-[#8b949e]" />
-              </div>
-            )}
-            <div
-              className={`max-w-[85%] px-3.5 py-2.5 rounded-xl text-sm leading-relaxed ${
-                msg.role === "user"
-                  ? "bg-[#1f6feb]/15 text-[#c9d1d9] border border-[#1f6feb]/10"
-                  : msg.role === "system"
-                  ? "bg-[#30363d]/50 text-[#8b949e] italic text-xs"
-                  : "bg-[#0d1117] text-[#c9d1d9] border border-[#30363d]"
-              }`}
-            >
-              {msg.content}
-              {msg.metadata?.modifiedFiles && msg.metadata.modifiedFiles.length > 0 && (
-                 <div className="mt-3 pt-2 border-t border-[#30363d]/50">
-                    <p className="text-[10px] uppercase font-bold text-[#8b949e] mb-1.5 flex items-center gap-1">
-                        <FileCode className="h-3 w-3" /> Files Modified
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                        {msg.metadata.modifiedFiles.map((file) => (
-                            <span key={file} className="px-2 py-0.5 bg-[#1f6feb]/10 text-[#58a6ff] text-xs rounded border border-[#1f6feb]/20 font-mono">
-                                {file}
-                            </span>
-                        ))}
+          ) : (
+            messages.map((msg) => (
+              <motion.div
+                key={msg.id}
+                initial={{ opacity: 0, y: 5 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="flex flex-col"
+                style={{
+                   alignSelf: msg.role === "user" ? 'flex-end' : 'flex-start',
+                   maxWidth: '90%'
+                }}
+              >
+                <div style={{
+                  background: msg.role === "user" ? '#0f0f0f' : 'var(--bg-card)',
+                  border: msg.role === "user" ? '1px solid var(--border-secondary)' : '1px solid var(--border-primary)',
+                  borderRadius: 'var(--radius-lg)',
+                  padding: msg.role === "user" ? '10px 14px' : '12px 14px',
+                  fontSize: 'var(--font-size-sm)',
+                  color: msg.role === "user" ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  lineHeight: 1.6
+                }}>
+                  {msg.content}
+                   
+                  {msg.metadata?.modifiedFiles && (
+                    <div className="mt-3 pt-2 border-t border-[var(--border-subtle)] space-y-2">
+                       <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-widest">Files Ready</div>
+                       <div className="flex flex-wrap gap-1">
+                          {msg.metadata.modifiedFiles.map((file) => (
+                            <div key={file} className="px-1.5 py-0.5 bg-[#0a0a0a] text-[var(--text-primary)] text-[10px] rounded border border-[var(--border-primary)] font-mono">
+                              {file}
+                            </div>
+                          ))}
+                       </div>
                     </div>
-                 </div>
-              )}
-            </div>
-            {msg.role === "user" && (
-              <div className="flex-shrink-0 h-7 w-7 rounded-lg bg-[#30363d] border border-[#30363d] flex items-center justify-center">
-                <User className="h-3.5 w-3.5 text-[#8b949e]" />
-              </div>
-            )}
-          </div>
-        ))}
+                  )}
+                </div>
+              </motion.div>
+            ))
+          )}
+        </AnimatePresence>
 
         {isGenerating && (
-          <div className="flex gap-3 animate-fade-in">
-            <div className="flex-shrink-0 h-7 w-7 rounded-lg bg-[#1f6feb] flex items-center justify-center shadow-sm">
-              <Bot className="h-3.5 w-3.5 text-white" />
-            </div>
-            <div className="bg-[#0d1117] border border-[#30363d] px-3.5 py-2.5 rounded-xl flex items-center gap-2">
-              <Loader2 className="h-3.5 w-3.5 text-[#58a6ff] animate-spin" />
-              <span className="text-xs text-[#8b949e] font-mono">
-                {generationStatus || "Thinking..."}
+          <div className="flex flex-col gap-2">
+            <div style={{
+               background: 'var(--bg-card)',
+               border: '1px solid var(--border-primary)',
+               borderRadius: 'var(--radius-lg)',
+               padding: '12px 14px',
+               fontSize: 'var(--font-size-sm)',
+               color: 'var(--text-secondary)',
+               display: 'flex',
+               alignItems: 'center',
+               gap: '10px'
+            }}>
+              <div className="flex gap-1">
+                {[0, 1, 2].map((i) => (
+                  <motion.div
+                    key={i}
+                    animate={{ opacity: [0.3, 1, 0.3] }}
+                    transition={{ duration: 1, repeat: Infinity, delay: i * 0.2 }}
+                    className="h-1 w-1 bg-[var(--accent-purple)] rounded-full"
+                  />
+                ))}
+              </div>
+              <span className="text-[11px] font-medium leading-none">
+                {generationStatus || "Generating..."}
               </span>
             </div>
           </div>
@@ -106,23 +142,102 @@ export function AIPanel({ messages, prompt, isGenerating, generationStatus, onPr
         <div ref={messagesEndRef} />
       </div>
 
-      <div className="p-3 border-t border-[#30363d]">
-        <div className="flex gap-2 items-end bg-[#0d1117] border border-[#30363d] rounded-xl p-2.5 transition-colors focus-within:border-[#58a6ff]/50">
+      {/* Bottom Input Area */}
+      <div style={{
+        padding: '12px 16px',
+        borderTop: '1px solid var(--border-secondary)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '8px',
+        background: 'var(--bg-panel)'
+      }}>
+        
+        {/* Chain Selector Integrated */}
+        <select 
+          value={selectedBlockchain || ''} 
+          onChange={(e) => setSelectedBlockchain(e.target.value)}
+          style={{
+            background: 'var(--bg-input)',
+            border: '1px solid var(--border-primary)',
+            borderRadius: 'var(--radius-md)',
+            padding: '8px 12px',
+            fontSize: 'var(--font-size-sm)',
+            color: 'var(--text-primary)',
+            width: '100%',
+            outline: 'none',
+            appearance: 'none',
+            backgroundImage: 'linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(135deg, var(--text-muted) 50%, transparent 50%)',
+            backgroundPosition: 'calc(100% - 20px) calc(1em + 2px), calc(100% - 15px) calc(1em + 2px)',
+            backgroundSize: '5px 5px, 5px 5px',
+            backgroundRepeat: 'no-repeat'
+          }}
+        >
+          <option value="" disabled>Select target blockchain...</option>
+          <option value="ethereum">Ethereum</option>
+          <option value="polygon">Polygon</option>
+          <option value="bnb">BNB Chain</option>
+          <option value="base">Base</option>
+          <option value="arbitrum">Arbitrum</option>
+          <option value="optimism">Optimism</option>
+        </select>
+
+        <div className="relative">
           <textarea
+            ref={promptRef}
             value={prompt}
             onChange={(e) => onPromptChange(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Describe the dApp you want to build..."
-            rows={2}
-            className="flex-1 bg-transparent text-sm text-[#c9d1d9] placeholder:text-[#8b949e]/60 resize-none focus:outline-none font-mono leading-relaxed"
+            placeholder="Describe your dApp..."
+            style={{
+              background: 'var(--bg-input)',
+              border: '1px solid var(--border-primary)',
+              borderRadius: 'var(--radius-md)',
+              padding: '10px 12px',
+              fontSize: 'var(--font-size-sm)',
+              color: 'var(--text-primary)',
+              fontFamily: 'var(--font-ui)',
+              width: '100%',
+              minHeight: '80px',
+              resize: 'none',
+              lineHeight: 1.6,
+              outline: 'none',
+              transition: 'border-color 0.2s ease'
+            }}
+            className="focus:border-[#8b5cf6]"
           />
-          <button
-            onClick={onSubmit}
-            disabled={!prompt.trim() || isGenerating}
-            className="flex-shrink-0 h-8 w-8 rounded-lg bg-[#1f6feb] text-white flex items-center justify-center hover:bg-[#1f6feb]/90 disabled:opacity-30 disabled:cursor-not-allowed transition-all duration-200"
-          >
-            <Send className="h-3.5 w-3.5" />
-          </button>
+        </div>
+
+        <button
+          onClick={onSubmit}
+          disabled={!prompt.trim() || isGenerating || !selectedBlockchain}
+          style={{
+            background: !prompt.trim() || isGenerating || !selectedBlockchain ? '#8b5cf666' : '#8b5cf6',
+            color: '#ffffff',
+            border: 'none',
+            borderRadius: 'var(--radius-md)',
+            padding: '9px 16px',
+            fontSize: 'var(--font-size-sm)',
+            fontWeight: 500,
+            width: '100%',
+            cursor: !prompt.trim() || isGenerating || !selectedBlockchain ? 'not-allowed' : 'pointer',
+            transition: 'background 0.2s ease',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '8px'
+          }}
+          className="hover:bg-[#7c3aed] active:bg-[#6d28d9]"
+        >
+          {isGenerating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+          <span>{isGenerating ? 'Generating...' : 'Generate dApp'}</span>
+        </button>
+
+        <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] px-1 pt-1 font-medium">
+           <div className="flex items-center gap-2">
+             <div style={{ width: '4px', height: '4px', background: 'var(--color-success)', borderRadius: '50%' }} />
+             <span>AI Model: Claude 3.5 Sonnet</span>
+           </div>
+           <span>v1.0.4</span>
         </div>
       </div>
     </div>

@@ -1,4 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -6,82 +7,121 @@
 
 @layer base {
   :root {
-    --background: 220 20% 6%;
-    --foreground: 220 20% 92%;
+    /* Backgrounds */
+    --bg-base: #000000;
+    --bg-sidebar: #080808;
+    --bg-panel: #0a0a0a;
+    --bg-editor: #000000;
+    --bg-terminal: #000000;
+    --bg-tab-active: #111111;
+    --bg-tab-inactive: #000000;
+    --bg-card: #0f0f0f;
+    --bg-input: #111111;
+    --bg-hover: #141414;
+    --bg-selected: #1a1a1a;
 
-    --card: 220 18% 10%;
-    --card-foreground: 220 20% 88%;
+    /* Borders */
+    --border-primary: #1c1c1c;
+    --border-secondary: #141414;
+    --border-subtle: #0f0f0f;
 
-    --popover: 252 18% 12%;
-    --popover-foreground: 220 20% 88%;
+    /* Text */
+    --text-primary: #f0f0f0;
+    --text-secondary: #888888;
+    --text-muted: #444444;
+    --text-placeholder: #333333;
 
-    --primary: 265 85% 65%;
-    --primary-foreground: 0 0% 100%;
+    /* Accent */
+    --accent-primary: #ffffff;
+    --accent-secondary: #cccccc;
+    --accent-purple: #8b5cf6;
+    --accent-purple-dim: #6d28d9;
 
-    --secondary: 220 16% 14%;
-    --secondary-foreground: 220 20% 75%;
+    /* Status */
+    --color-success: #4ade80;
+    --color-warning: #fbbf24;
+    --color-error: #f87171;
+    --color-info: #60a5fa;
 
-    --muted: 220 14% 12%;
-    --muted-foreground: 230 15% 50%;
+    /* Typography */
+    --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+    --font-size-xs: 11px;
+    --font-size-sm: 12px;
+    --font-size-base: 13px;
+    --font-size-md: 14px;
 
-    --accent: 265 85% 65%;
-    --accent-foreground: 0 0% 100%;
+    /* Spacing */
+    --radius-sm: 4px;
+    --radius-md: 6px;
+    --radius-lg: 10px;
+    --radius-xl: 14px;
 
-    --destructive: 0 72% 55%;
-    --destructive-foreground: 210 40% 98%;
-
-    --border: 220 14% 18%;
-    --input: 220 14% 18%;
-    --ring: 265 85% 65%;
-
-    --radius: 0.625rem;
-
-    --sidebar-bg: 220 20% 8%;
-    --sidebar-border: 220 14% 16%;
-    --sidebar-header: 220 18% 11%;
-
-    --editor-bg: 220 20% 6%;
-    --editor-gutter: 220 14% 10%;
-    --editor-line-highlight: 265 22% 14%;
-    --editor-selection: 265 40% 25%;
-
-    --tab-active: 250 20% 7%;
-    --tab-inactive: 252 18% 10%;
-    --tab-border: 252 14% 16%;
-
-    --file-explorer-bg: 250 18% 9%;
-
-    --success: 145 65% 45%;
-    --warning: 38 90% 55%;
-    --info: 210 80% 60%;
-
-    --sidebar-background: 250 20% 8%;
-    --sidebar-foreground: 220 20% 75%;
-    --sidebar-primary: 265 85% 65%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 252 14% 14%;
-    --sidebar-accent-foreground: 220 20% 88%;
-    --sidebar-border: 252 14% 14%;
-    --sidebar-ring: 265 85% 65%;
-
-    --gradient-primary: linear-gradient(135deg, hsl(265 85% 65%), hsl(290 80% 55%));
-    --gradient-subtle: linear-gradient(180deg, hsl(252 18% 12%), hsl(250 20% 7%));
-    --shadow-glow: 0 0 20px hsl(265 85% 65% / 0.15);
+    /* Necessary Shadcn mappings to avoid breaking untouched components */
+    --background: var(--bg-base);
+    --foreground: var(--text-primary);
+    --card: var(--bg-card);
+    --card-foreground: var(--text-primary);
+    --popover: var(--bg-panel);
+    --popover-foreground: var(--text-primary);
+    --primary: var(--accent-purple);
+    --primary-foreground: #ffffff;
+    --secondary: var(--bg-hover);
+    --secondary-foreground: var(--text-primary);
+    --muted: var(--bg-hover);
+    --muted-foreground: var(--text-muted);
+    --accent: var(--accent-purple);
+    --accent-foreground: #ffffff;
+    --destructive: var(--color-error);
+    --destructive-foreground: #ffffff;
+    --border: var(--border-primary);
+    --input: var(--bg-input);
+    --ring: var(--accent-purple);
+    --radius: var(--radius-md);
   }
 }
 
 @layer base {
   * {
-    @apply border-border;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
   }
 
   body {
-    @apply bg-background text-foreground font-sans antialiased;
-    font-family: 'Inter', system-ui, sans-serif;
+    background: var(--bg-base);
+    color: var(--text-primary);
+    font-family: var(--font-ui);
+    font-size: var(--font-size-base);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
   }
 
   code, pre, .font-mono {
-    font-family: 'JetBrains Mono', 'Fira Code', monospace;
+    font-family: var(--font-mono);
+  }
+
+  /* Scrollbars */
+  ::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #222222;
+    border-radius: 2px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #333333;
+  }
+
+  /* Selection */
+  ::selection {
+    background: #8b5cf620;
+    color: var(--text-primary);
   }
 }
 
@@ -105,22 +145,45 @@
     border-radius: 3px;
   }
 
+  .scrollbar-thin::-webkit-scrollbar-thumb:hover {
+    background-color: hsl(var(--primary) / 0.55);
+  }
+
   .gradient-primary {
-    background: linear-gradient(135deg, hsl(265 85% 65%), hsl(290 80% 55%));
+    background: linear-gradient(135deg, hsl(var(--primary)), hsl(var(--secondary)));
   }
 
   .gradient-text {
-    background: linear-gradient(135deg, hsl(265 85% 65%), hsl(290 80% 55%));
+    background: linear-gradient(135deg, hsl(var(--primary)), hsl(var(--secondary)));
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     background-clip: text;
   }
 
   .glow-sm {
-    box-shadow: 0 0 15px hsl(265 85% 65% / 0.1);
+    box-shadow: 0 0 16px hsl(var(--primary) / 0.12);
   }
 
   .glow-md {
-    box-shadow: 0 0 25px hsl(265 85% 65% / 0.15);
+    box-shadow: 0 0 26px hsl(var(--primary) / 0.18);
+  }
+
+  .glass-panel {
+    background-color: hsl(var(--sidebar-bg) / 0.9);
+    backdrop-filter: blur(14px) saturate(1.15);
+    box-shadow:
+      0 10px 28px rgba(0, 0, 0, 0.35),
+      inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+
+  .card-elevated {
+    background-color: hsl(var(--card) / 0.96);
+    box-shadow: 0 18px 45px rgba(15, 23, 42, 0.55);
+  }
+
+  .transition-soft {
+    transition-property: background-color, border-color, color, box-shadow, transform, opacity;
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.22, 0.61, 0.36, 1);
   }
 }

@@ -1,13 +1,13 @@
 import { WebContainer } from '@webcontainer/api';
 import { FileSystemTree } from '@webcontainer/api';
 
-let webcontainerInstance: WebContainer | null = null;
+let webcontainerPromise: Promise<WebContainer> | null = null;
 
 export const getWebContainerInstance = async (): Promise<WebContainer> => {
-  if (!webcontainerInstance) {
-    webcontainerInstance = await WebContainer.boot();
+  if (!webcontainerPromise) {
+    webcontainerPromise = WebContainer.boot();
   }
-  return webcontainerInstance;
+  return webcontainerPromise;
 };
 
 export const mapToFileSystemTree = (files: Map<string, string>): FileSystemTree => {
@@ -41,25 +41,38 @@ export const mapToFileSystemTree = (files: Map<string, string>): FileSystemTree 
   return tree;
 };
 
-export const readFileTree = async (instance: WebContainer, path = '.'): Promise<Map<string, string>> => {
+export const readFileTree = async (instance: WebContainer, path = '.', visited = new Set<string>()): Promise<Map<string, string>> => {
     const files = new Map<string, string>();
+    
+    // Simple circular reference check
+    if (visited.has(path)) return files;
+    visited.add(path);
+
     const entries = await instance.fs.readdir(path, { withFileTypes: true });
 
     for (const entry of entries) {
         const fullPath = path === '.' ? entry.name : `${path}/${entry.name}`;
         
-        // Skip node_modules and hidden files for performance
-        if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.next' || entry.name === 'dist') {
+        // Skip node_modules and other heavy/hidden dirs for performance
+        if (['node_modules', '.git', '.next', 'dist', '.cache', '.turbo'].includes(entry.name)) {
             continue;
         }
 
         if (entry.isFile()) {
-            const content = await instance.fs.readFile(fullPath, 'utf-8');
-            files.set(fullPath, content);
+            try {
+                const content = await instance.fs.readFile(fullPath, 'utf-8');
+                files.set(fullPath, content);
+            } catch (e) {
+                console.warn(`Failed to read file ${fullPath}`, e);
+            }
         } else if (entry.isDirectory()) {
-            const subFiles = await readFileTree(instance, fullPath);
-            for (const [subPath, subContent] of subFiles) {
-                files.set(subPath, subContent);
+            try {
+                const subFiles = await readFileTree(instance, fullPath, visited);
+                for (const [subPath, subContent] of subFiles) {
+                    files.set(subPath, subContent);
+                }
+            } catch (e) {
+                console.warn(`Failed to read directory ${fullPath}`, e);
             }
         }
     }
