@@ -1,52 +1,33 @@
-# ChainForge IDE
+# Forge AI Blockchain IDE
 
-## Project info
+Forge is a functional browser prototype for generating complete blockchain applications from a prompt. A build produces a chain-specific smart contract, typed ABI, backend routes, React frontend, deployment script, environment template, and an interactive live preview.
 
-AI-powered blockchain IDE built with Vite + React + TypeScript.
+## Prototype workflow
 
-## AI Configuration
+1. Choose a target chain in the builder.
+2. Describe an app or start from a template.
+3. Generate and inspect the contract, backend, and frontend in the IDE.
+4. Switch between code, live preview, and system architecture.
+5. Connect the demo wallet and exercise a transaction flow.
+6. Deploy the contract to the simulated testnet and inspect the console output.
 
-To use the 4-phase generation pipeline, you need to set up an OpenAI API key.
+The prototype generator is deterministic and does not require API credentials. The Express/Gemini endpoint remains available for future model-backed generation through `DAPP_AI_API_KEY`.
 
-1. Create a `.env` file in the root directory.
-2. Add your OpenAI API key:
-   ```env
-   DAPP_AI_API_KEY=your_openai_api_key_here
-   PORT=3001
-   ```
-
-## Getting Started
-
-Follow these steps to run the IDE and the AI backend:
+## Run locally
 
 ```sh
-# Terminal 1: Run the AI backend
-npm run server
-
-# Terminal 2: Run the IDE frontend
+npm install
 npm run dev
 ```
 
-**Edit a file directly in GitHub**
+The Vite workbench runs at [http://localhost:8080](http://localhost:8080) and the optional AI server runs at `http://localhost:3001`.
 
-- Navigate to the desired file(s).
-- Click the "Edit" button (pencil icon) at the top right of the file view.
-- Make your changes and commit the changes.
+## Verification
 
-**Use GitHub Codespaces**
+```sh
+npm run build
+npm test
+npm run test:e2e
+```
 
-- Navigate to the main page of your repository.
-- Click on the "Code" button (green button) near the top right.
-- Select the "Codespaces" tab.
-- Click on "New codespace" to launch a new Codespace environment.
-- Edit files directly within the Codespace and commit and push your changes once you're done.
-
-## What technologies are used for this project?
-
-This project is built with:
-
-- Vite
-- TypeScript
-- React
-- shadcn-ui
-- Tailwind CSS
+The end-to-end test uses the locally installed Chrome browser and covers generation, preview, wallet connection, and deployment.

@@ -709,7 +709,7 @@ type TransferResponse = {
 };
 
 async function fetchWallet(chain: string): Promise<WalletResponse> {
-  const res = await fetch("/api/" + chain + "/wallet");
+  const res = await fetch(\`/api/\${chain}/wallet\`);
   if (!res.ok) {
     const text = await res.text();
     throw new Error(text || "Failed to load wallet");
@@ -718,7 +718,7 @@ async function fetchWallet(chain: string): Promise<WalletResponse> {
 }
 
 async function postTransfer(chain: string, input: { to: string; amount: string }): Promise<TransferResponse> {
-  const res = await fetch("/api/" + chain + "/transfer", {
+  const res = await fetch(\`/api/\${chain}/transfer\`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
